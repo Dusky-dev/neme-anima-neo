@@ -77,6 +77,8 @@ export const deleteRejectedFrames = (slug: string) =>
   );
 
 export const getVersion = () => request<{ version: string }>("/api/version");
+export const getLocations = () =>
+  request<{ projects_dir: string; state_dir: string }>("/api/locations");
 
 // ---- sources ----
 

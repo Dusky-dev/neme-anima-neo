@@ -34,7 +34,9 @@ def _app_version() -> str:
 
 
 def default_state_dir() -> Path:
-    return Path.home() / ".neme-anima"
+    from neme_anima.locations import state_dir
+
+    return state_dir()
 
 
 def _make_pipeline_runner(
@@ -207,6 +209,17 @@ def create_app(*, state_dir: Path | None = None) -> FastAPI:
     @app.get("/api/version")
     async def app_version() -> dict:
         return {"version": _app_version()}
+
+    @app.get("/api/locations")
+    async def locations() -> dict:
+        """Default folders, so the UI can prefill absolute paths (the
+        browser can't know where the checkout is)."""
+        from neme_anima import locations as loc
+
+        return {
+            "projects_dir": str(loc.projects_dir()),
+            "state_dir": str(state_dir),
+        }
 
     # Routers added later (Tasks 6-10) — currently stubs.
     from neme_anima.server.api import (

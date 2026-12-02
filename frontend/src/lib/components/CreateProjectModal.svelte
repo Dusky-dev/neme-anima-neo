@@ -1,6 +1,7 @@
 <script lang="ts">
   import { projectsStore } from "$lib/stores/projects.svelte";
   import { focusTrap } from "$lib/actions/focusTrap";
+  import { getLocations } from "$lib/api";
 
   type Props = { onclose: () => void };
   const { onclose }: Props = $props();
@@ -10,12 +11,17 @@
   let creating = $state(false);
   let error = $state<string | null>(null);
   let folderTouched = $state(false);
+  // The server's default projects folder (<repo>/projects for a checkout).
+  let projectsDir = $state("~/neme-projects");
+  getLocations()
+    .then((l) => (projectsDir = l.projects_dir.replace(/[\\/]+$/, "")))
+    .catch(() => {});
 
   $effect(() => {
-    // Default the folder to ~/neme-projects/<slug> until the user types one.
+    // Default the folder to <projects dir>/<slug> until the user types one.
     if (name && !folderTouched) {
       const slug = name.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "");
-      folder = `~/neme-projects/${slug}`;
+      folder = `${projectsDir}/${slug}`;
     }
   });
 
@@ -63,7 +69,7 @@
           bind:value={folder}
           oninput={() => (folderTouched = true)}
           class="w-full mt-1 px-3 py-2 bg-ink-950 border border-ink-700 rounded text-sm font-mono focus:outline-none focus:border-accent-500"
-          placeholder="~/neme-projects/megumin"
+          placeholder={`${projectsDir}/megumin`}
         />
       </label>
     </div>

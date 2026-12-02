@@ -286,6 +286,47 @@ def settings_set_paths(
     console.print(f"[green]saved[/green] {global_settings.settings_path()}")
 
 
+@app.command("migrate-dirs")
+def migrate_dirs(
+    yes: bool = typer.Option(False, "--yes", help="Do it (default: only show the plan)."),
+) -> None:
+    """Move an older install's ~/neme-projects, ~/diffusion-pipe and
+    ~/.cache/neme-anima/models into this checkout, and rewrite the paths
+    that point at them. Stop the UI server (and any training) first."""
+    from neme_anima import locations
+    from neme_anima.migrate_dirs import plan_moves, run_migration
+
+    if locations.repo_root() is None:
+        console.print("not running from a source checkout — nothing to migrate")
+        return
+    moves = plan_moves()
+    labels = {
+        "move": "[cyan]will move[/cyan]", "moved": "[green]moved[/green]",
+        "missing": "[dim]nothing there[/dim]", "same": "[dim]already in place[/dim]",
+        "blocked": "[yellow]skipped: destination already exists[/yellow]",
+        "symlink": "[yellow]skipped: it's a link to another folder (works as is)[/yellow]",
+    }
+    for m in moves:
+        console.print(f"{m.label:<17} {labels[m.action]}  {m.src} -> {m.dest}")
+    todo = [m for m in moves if m.action == "move"]
+    if not todo:
+        console.print("nothing to move")
+        return
+    if not yes:
+        console.print("\nre-run with [bold]--yes[/bold] to move these (stop the UI server first)")
+        return
+    report = run_migration(moves, log=lambda msg: console.print(f"  {msg}"))
+    console.print(
+        f"\n[green]done[/green]: {sum(m.action == 'moved' for m in moves)} folder(s) moved, "
+        f"{len(report.files_rewritten)} file(s) and {report.symlinks_rewritten} "
+        f"symlink(s) rewritten, {report.registry_rows} registry row(s) updated",
+    )
+    for err in report.errors:
+        console.print(f"[red]error:[/red] {err}")
+    if report.errors:
+        raise typer.Exit(code=1)
+
+
 @app.command()
 def ui(
     host: str = typer.Option("127.0.0.1", help="Bind address."),

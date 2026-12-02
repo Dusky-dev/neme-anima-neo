@@ -2,8 +2,9 @@
 
 Stored in ``<state dir>/training-defaults.json`` — the file the installer
 already writes with the trainer paths — so there is one defaults mechanism,
-not two. ``<state dir>`` is ``$NEME_STATE_DIR`` if set, else
-``~/.neme-anima`` (the same rule the server and the tag-list download use).
+not two. ``<state dir>`` is resolved by :func:`neme_anima.locations.state_dir`
+(``$NEME_STATE_DIR``, else ``<repo>/.neme-anima``), the same rule the server
+and the tag-list download use.
 
 File shape (every section optional; a section holds only the keys the user
 set, so "not set" always means "use the built-in default")::
@@ -33,7 +34,6 @@ from __future__ import annotations
 
 import copy
 import json
-import os
 from dataclasses import fields
 from pathlib import Path
 from typing import Any
@@ -96,8 +96,9 @@ SECTIONS: tuple[str, ...] = ("training", "thresholds", "project")
 
 
 def state_dir() -> Path:
-    sd = os.environ.get("NEME_STATE_DIR")
-    return Path(sd) if sd else Path.home() / ".neme-anima"
+    from neme_anima.locations import state_dir as _state_dir
+
+    return _state_dir()
 
 
 def settings_path() -> Path:
