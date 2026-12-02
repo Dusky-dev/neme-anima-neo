@@ -476,3 +476,32 @@ export interface TagReview {
   /** The filename the review actually targeted (the crop, when one exists). */
   effective_filename: string;
 }
+
+// ---- global defaults (Settings → Global defaults) ----
+
+/** Sparse: a key present = set globally; absent = use the built-in value. */
+export interface GlobalSettings {
+  paths: Partial<Record<"diffusion_pipe_dir" | "dit_path" | "vae_path" | "llm_path", string>>;
+  training: Record<string, unknown>;
+  thresholds: Record<string, Record<string, unknown>>;
+  project: {
+    pause_before_tag?: boolean;
+    auto_delete_rejected?: boolean;
+    tag_autocomplete?: boolean;
+    llm?: Partial<{
+      enabled: boolean; endpoint: string; model: string; prompt: string;
+      disable_thinking: boolean;
+    }>;
+  };
+}
+
+export interface GlobalSettingsResponse {
+  settings: GlobalSettings;
+  /** Every field with its built-in value (what "not set" falls back to). */
+  builtin: {
+    training: Record<string, unknown>;
+    thresholds: Record<string, Record<string, unknown>>;
+    project: Record<string, unknown> & { llm: Record<string, unknown> };
+  };
+  path: string;
+}

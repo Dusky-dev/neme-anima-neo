@@ -187,6 +187,15 @@ Then in the Settings tab, point `diffusion_pipe_dir` at that clone and set the A
 
 ### Settings
 
+**Global defaults** (Settings → Global defaults) are copied into every project
+created from then on: training settings, trainer paths, detection and
+extraction thresholds, workflow toggles and LLM caption settings (not the API
+key). Existing projects keep their own values. A project's **Reset** buttons
+return to these defaults. The defaults live in
+`$NEME_STATE_DIR/training-defaults.json` (default `~/.neme-anima/`), the same
+file the installer writes the trainer paths into. `neme-anima settings show`
+prints it.
+
 Per-project threshold overrides (frame stride, identification distance, crop padding, etc.).
 
-Project state lives in the project folder. The only server-side file is `~/.neme-anima/db.sqlite` (project registry).
+Project state lives in the project folder. Server-side files live in `~/.neme-anima/` (or `$NEME_STATE_DIR`): `db.sqlite` (project registry) and `training-defaults.json` (global defaults).

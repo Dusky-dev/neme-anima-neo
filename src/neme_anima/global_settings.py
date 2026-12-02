@@ -1,0 +1,308 @@
+"""Global defaults applied to every NEW project.
+
+Stored in ``<state dir>/training-defaults.json`` — the file the installer
+already writes with the trainer paths — so there is one defaults mechanism,
+not two. ``<state dir>`` is ``$NEME_STATE_DIR`` if set, else
+``~/.neme-anima`` (the same rule the server and the tag-list download use).
+
+File shape (every section optional; a section holds only the keys the user
+set, so "not set" always means "use the built-in default")::
+
+    {
+      "diffusion_pipe_dir": "...", "dit_path": "...",     # installer paths,
+      "vae_path": "...", "llm_path": "...",               # top level (legacy)
+      "training":   {"rank": 16, "epochs": 30, ...},      # TrainingConfig
+      "thresholds": {"detect": {"frame_stride": 2}, ...}, # Thresholds overrides
+      "project":    {"pause_before_tag": false,
+                     "llm": {"endpoint": "...", "model": "..."}}
+    }
+
+Precedence: built-in < global default < per-project value. Defaults are
+copied into a project when it is created (:func:`apply_to_new_project`);
+changing them later never touches existing projects. The one historical
+exception is kept as-is: ``TrainingConfig.__post_init__`` fills *empty* trainer
+paths from this file whenever a config is built, so a project created before
+the installer ran still picks up the paths.
+
+Reading is lenient — a hand-edited file with a wrong type or unknown key
+must never break project creation, so bad entries are dropped. Writing
+(the API's PUT) is strict and validated by the server layer.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+from dataclasses import fields
+from pathlib import Path
+from typing import Any
+
+PATH_KEYS: tuple[str, ...] = ("diffusion_pipe_dir", "dit_path", "vae_path", "llm_path")
+
+# Training fields that must never become a global default: they identify one
+# character's LoRA, not a preference. Paths live at the top level instead.
+TRAINING_DENY: frozenset[str] = frozenset({"trigger_token", *PATH_KEYS})
+
+# The thresholds a global default may set — exactly what the per-project
+# Settings page exposes (frontend/src/lib/thresholdSections.ts), so nothing
+# can be seeded into a project that the user can't see or edit there.
+THRESHOLD_FIELDS: dict[str, tuple[str, ...]] = {
+    "scene": ("threshold", "min_scene_len_frames"),
+    "detect": ("person_score_min", "frame_stride", "detect_faces"),
+    "track": ("track_thresh", "match_thresh", "min_tracklet_len"),
+    "identify": (
+        "body_max_distance_strict", "body_max_distance_loose",
+        "sample_frames_per_tracklet",
+    ),
+    "frame_select": ("candidate_cap", "dedup_min_frame_gap", "top_k_short", "top_k_long"),
+    "crop": ("longest_side", "pad_ratio"),
+    "tag": ("general_threshold", "character_threshold", "exclude_tags"),
+    "dedup": ("distance_threshold", "lookback_frames", "move_to_rejected"),
+}
+
+PROJECT_FLAGS: tuple[str, ...] = ("pause_before_tag", "auto_delete_rejected", "tag_autocomplete")
+# ``api_key`` is deliberately absent: a secret shouldn't be copied into
+# every new project's project.json behind the user's back.
+LLM_FIELDS: tuple[str, ...] = ("enabled", "endpoint", "model", "prompt", "disable_thinking")
+
+SECTIONS: tuple[str, ...] = ("training", "thresholds", "project")
+
+
+def state_dir() -> Path:
+    sd = os.environ.get("NEME_STATE_DIR")
+    return Path(sd) if sd else Path.home() / ".neme-anima"
+
+
+def settings_path() -> Path:
+    return state_dir() / "training-defaults.json"
+
+
+# ----------------------------------------------------------------- built-ins
+
+
+def builtin_defaults() -> dict[str, Any]:
+    """The values a project gets when no global default is set."""
+    from neme_anima.config import Thresholds
+    from neme_anima.storage.project import LLMConfig, Project, TrainingConfig
+
+    t = Thresholds()
+    training: dict[str, Any] = {}
+    for f in fields(TrainingConfig):
+        if f.name in TRAINING_DENY:
+            continue
+        default = f.default_factory() if callable(f.default_factory) else f.default  # type: ignore[misc]
+        training[f.name] = copy.deepcopy(default)
+    llm = LLMConfig()
+    proj_defaults = {f.name: f.default for f in fields(Project) if f.name in PROJECT_FLAGS}
+    return {
+        "training": training,
+        "thresholds": {
+            section: {
+                name: _jsonable(getattr(getattr(t, section), name)) for name in names
+            }
+            for section, names in THRESHOLD_FIELDS.items()
+        },
+        "project": {
+            **proj_defaults,
+            "llm": {name: getattr(llm, name) for name in LLM_FIELDS},
+        },
+    }
+
+
+def _jsonable(v: Any) -> Any:
+    return list(v) if isinstance(v, tuple) else v
+
+
+# ------------------------------------------------------------ type checking
+
+
+def _same_kind(default: Any, value: Any) -> bool:
+    """Type check used when READING the file: bool is not an int here, an
+    int is fine where a float is expected, lists must hold the same kind as
+    the default list (when it has any items)."""
+    if isinstance(default, bool):
+        return isinstance(value, bool)
+    if isinstance(default, int):
+        return isinstance(value, int) and not isinstance(value, bool)
+    if isinstance(default, float):
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if isinstance(default, str):
+        return isinstance(value, str)
+    if isinstance(default, (list, tuple)):
+        if not isinstance(value, list):
+            return False
+        if default:
+            return all(_same_kind(default[0], v) for v in value)
+        return all(isinstance(v, str) for v in value)  # e.g. exclude_tags, prompts
+    return False
+
+
+def _coerce(default: Any, value: Any) -> Any:
+    if isinstance(default, float) and not isinstance(default, bool):
+        return float(value)
+    if isinstance(default, (list, tuple)):
+        return list(value)
+    return value
+
+
+def sanitize(raw: dict | None) -> dict[str, Any]:
+    """Drop everything that isn't a known key with the right kind of value.
+
+    Returns ``{"paths": {...}, "training": {...}, "thresholds": {...},
+    "project": {...}}`` with every section present (possibly empty).
+    """
+    raw = raw if isinstance(raw, dict) else {}
+    builtin = builtin_defaults()
+    out: dict[str, Any] = {"paths": {}, "training": {}, "thresholds": {}, "project": {}}
+
+    for key in PATH_KEYS:
+        v = raw.get(key)
+        if isinstance(v, str) and v:
+            out["paths"][key] = v
+
+    tr = raw.get("training")
+    if isinstance(tr, dict):
+        for k, v in tr.items():
+            if k in builtin["training"] and _same_kind(builtin["training"][k], v):
+                out["training"][k] = _coerce(builtin["training"][k], v)
+
+    th = raw.get("thresholds")
+    if isinstance(th, dict):
+        for section, values in th.items():
+            if section not in THRESHOLD_FIELDS or not isinstance(values, dict):
+                continue
+            kept = {
+                k: _coerce(builtin["thresholds"][section][k], v)
+                for k, v in values.items()
+                if k in THRESHOLD_FIELDS[section]
+                and _same_kind(builtin["thresholds"][section][k], v)
+            }
+            if kept:
+                out["thresholds"][section] = kept
+
+    pr = raw.get("project")
+    if isinstance(pr, dict):
+        for k in PROJECT_FLAGS:
+            if isinstance(pr.get(k), bool):
+                out["project"][k] = pr[k]
+        llm = pr.get("llm")
+        if isinstance(llm, dict):
+            kept_llm = {
+                k: v for k, v in llm.items()
+                if k in LLM_FIELDS and _same_kind(builtin["project"]["llm"][k], v)
+            }
+            if kept_llm:
+                out["project"]["llm"] = kept_llm
+    return out
+
+
+# ------------------------------------------------------------- file access
+
+
+def _read_raw() -> dict:
+    path = settings_path()
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def load() -> dict[str, Any]:
+    """Sanitized global settings (see :func:`sanitize`)."""
+    return sanitize(_read_raw())
+
+
+def _write_raw(data: dict) -> None:
+    path = settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def save(settings: dict[str, Any]) -> dict[str, Any]:
+    """Replace the paths + sections with ``settings`` (already validated by
+    the caller). Unknown top-level keys already in the file are preserved."""
+    clean = sanitize({
+        **(settings.get("paths") or {}),
+        **{s: settings.get(s) for s in SECTIONS},
+    })
+    raw = _read_raw()
+    for key in PATH_KEYS:
+        raw.pop(key, None)
+    raw.update(clean["paths"])
+    for section in SECTIONS:
+        if clean[section]:
+            raw[section] = clean[section]
+        else:
+            raw.pop(section, None)
+    _write_raw(raw)
+    return clean
+
+
+def reset() -> dict[str, Any]:
+    """Back to built-in defaults for new projects. The installer's trainer
+    paths are kept — they describe the machine, not a preference."""
+    raw = _read_raw()
+    for section in SECTIONS:
+        raw.pop(section, None)
+    _write_raw(raw)
+    return sanitize(raw)
+
+
+def set_paths(paths: dict[str, str]) -> dict[str, Any]:
+    """Set trainer paths (installer entry point), leaving every other key of
+    the file alone. Empty values are ignored."""
+    raw = _read_raw()
+    for key, value in paths.items():
+        if key in PATH_KEYS and value:
+            raw[key] = str(value)
+    _write_raw(raw)
+    return sanitize(raw)
+
+
+# ----------------------------------------------------------- application
+
+
+def apply_training(cfg: Any, settings: dict[str, Any] | None = None) -> None:
+    settings = settings if settings is not None else load()
+    for k, v in settings["training"].items():
+        setattr(cfg, k, copy.deepcopy(v))
+
+
+def apply_to_new_project(project: Any, settings: dict[str, Any] | None = None) -> None:
+    """Seed a freshly created project from the global defaults. Copies
+    values, so later edits to the global file never reach this project."""
+    settings = settings if settings is not None else load()
+    if project.characters:
+        apply_training(project.characters[0].training, settings)
+    if settings["thresholds"]:
+        project.thresholds_overrides = copy.deepcopy(settings["thresholds"])
+    for k in PROJECT_FLAGS:
+        if k in settings["project"]:
+            setattr(project, k, settings["project"][k])
+    for k, v in (settings["project"].get("llm") or {}).items():
+        setattr(project.llm, k, v)
+
+
+__all__ = [
+    "LLM_FIELDS",
+    "PATH_KEYS",
+    "PROJECT_FLAGS",
+    "THRESHOLD_FIELDS",
+    "TRAINING_DENY",
+    "apply_to_new_project",
+    "apply_training",
+    "builtin_defaults",
+    "load",
+    "reset",
+    "sanitize",
+    "save",
+    "set_paths",
+    "settings_path",
+    "state_dir",
+]

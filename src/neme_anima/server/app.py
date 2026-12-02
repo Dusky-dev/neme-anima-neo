@@ -229,6 +229,8 @@ def create_app(*, state_dir: Path | None = None) -> FastAPI:
     app.include_router(frames.router)
     app.include_router(llm.router)
     app.include_router(training.router)
+    from neme_anima.server.api import settings as settings_routes
+    app.include_router(settings_routes.router)
     app.include_router(queue_routes.router)
     app.include_router(ws_routes.router)
 

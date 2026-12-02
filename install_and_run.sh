@@ -63,8 +63,7 @@ fi
 DIFFUSION_PIPE_DIR="${DIFFUSION_PIPE_DIR:-$HOME/diffusion-pipe}"
 DIFFUSION_PIPE_PYTHON="${DIFFUSION_PIPE_PYTHON:-3.12}"
 MODELS_DIR="${MODELS_DIR:-$HOME/.cache/neme-anima/models}"
-DEFAULTS_DIR="$HOME/.neme-anima"
-DEFAULTS_FILE="$DEFAULTS_DIR/training-defaults.json"
+DEFAULTS_FILE="${NEME_STATE_DIR:-$HOME/.neme-anima}/training-defaults.json"
 
 DIT_FILE="$MODELS_DIR/anima-base-v1.0.safetensors"
 VAE_FILE="$MODELS_DIR/qwen_image_vae.safetensors"
@@ -352,16 +351,16 @@ fi
 # ----- 9. write training-defaults.json --------------------------------------
 
 step "9/11  Writing training defaults to $DEFAULTS_FILE"
-mkdir -p "$DEFAULTS_DIR"
-cat > "$DEFAULTS_FILE" <<JSON
-{
-  "diffusion_pipe_dir": "$DIFFUSION_PIPE_DIR",
-  "dit_path":           "$DIT_FILE",
-  "vae_path":           "$VAE_FILE",
-  "llm_path":           "$LLM_FILE"
-}
-JSON
-success "defaults written — new projects will load these in the Settings tab"
+# Merges the four trainer paths into the file, keeping any global defaults
+# set in the UI (Settings → Global defaults). Re-running the installer used
+# to overwrite the whole file.
+if uv run neme-anima settings set-paths \
+        --diffusion-pipe-dir "$DIFFUSION_PIPE_DIR" \
+        --dit-path "$DIT_FILE" --vae-path "$VAE_FILE" --llm-path "$LLM_FILE"; then
+    success "defaults written — new projects will load these in the Settings tab"
+else
+    warn "could not write $DEFAULTS_FILE — set the trainer paths in the Training tab instead"
+fi
 
 # ----- 10. danbooru tag list (autocomplete) --------------------------------
 
