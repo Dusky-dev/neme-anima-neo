@@ -24,7 +24,10 @@ so a crash, kill or power cut resumes where it left off:
   * identify: marked done only after dedup finished. A video that died
               half-way is redone (its partial frames are wiped again — they
               were never reviewed). A finished video is NEVER redone, because
-              its frames may already have been curated at the pause gate.
+              its frames may already have been curated at the pause gate. A
+              video the batch never reached is left out on resume if its kept
+              frames changed since the batch started (e.g. it was extracted
+              and curated on its own in the meantime).
   * gate:     ``awaiting_tag`` is persisted, so a server restart while parked
               at the gate comes back to the gate rather than re-identifying.
   * tag:      per-frame — frames whose sidecar already has content are
@@ -66,6 +69,15 @@ class VideoState:
     scan: StepStatus = "pending"
     identify: StepStatus = "pending"
     tag: StepStatus = "pending"
+    # Set (and persisted) right before the identify step wipes this video's
+    # frames. On resume, only a video with this marker may be re-identified
+    # without asking: its partial output was never reviewed. A video whose
+    # identify never started may have been curated by hand since the crash.
+    identify_started: bool = False
+    # Kept frames the identify step would replace, counted when the batch was
+    # created (i.e. what the user agreed to). On resume a different count
+    # means the video was touched since, so it is left out rather than wiped.
+    wipe_at_start: int = 0
     error: str | None = None
     kept: int | None = None
     rejected: int | None = None
@@ -294,6 +306,9 @@ def _run_batch_inner(
             if source_indices is None else list(source_indices)
         )
         state = new_batch_state(project, indices)
+        for idx in indices:
+            stem = project.video_stem(idx)
+            state.videos[stem].wipe_at_start = _kept_frames_to_wipe(project, idx, stem)
     thresholds = _resolve_thresholds(project)
 
     # Resolve stems → current source indices. A source removed since the
@@ -304,28 +319,52 @@ def _run_batch_inner(
 
     def fail(stem: str, step: str, error: str) -> None:
         vs = state.videos[stem]
+        if getattr(vs, step) == "done":  # never demote finished work
+            return
         setattr(vs, step, "failed")
         vs.error = error
         console.print(f"[red]batch: {stem}: {step} failed: {error}[/red]")
 
-    # Pre-validate every video before any GPU work: missing sources and
-    # sources with no effective refs fail now instead of after a long scan.
+    def next_step(vs: VideoState) -> str | None:
+        if vs.scan not in ("done", "skipped"):
+            return "scan"
+        if vs.identify != "done":
+            return "identify"
+        if vs.tag != "done":
+            return "tag"
+        return None
+
+    # Pre-validate before any GPU work, checking only what each video's
+    # remaining steps need: scan + identify need the video file and refs;
+    # tagging works from the kept frames alone, so an identified video still
+    # gets tagged even if its video file has since moved.
     for stem in state.stems:
         vs = state.videos.setdefault(stem, VideoState())
-        if vs.failed:
+        step = next_step(vs)
+        if vs.failed or step in (None, "tag"):
             continue
         idx = stem_to_idx.get(stem)
         if idx is None:
-            fail(stem, "scan" if vs.scan != "done" else "identify",
-                 "source no longer in project")
+            fail(stem, step, "source no longer in project")
             continue
         if not Path(project.sources[idx].path).is_file():
-            fail(stem, "scan" if vs.scan != "done" else "identify",
-                 f"video file missing: {project.sources[idx].path}")
+            fail(stem, step, f"video file missing: {project.sources[idx].path}")
             continue
         if not any(_refs_by_character(project, idx).values()):
-            fail(stem, "scan" if vs.scan != "done" else "identify",
-                 "no character has effective references for this video")
+            fail(stem, step, "no character has effective references for this video")
+            continue
+        # Resume safety: a video whose identify never started may have been
+        # extracted and curated individually since the batch stopped. The
+        # batch must not wipe that without the per-video opt-in a fresh
+        # batch asks for — leave it out and say why.
+        if resume and step in ("scan", "identify") and not vs.identify_started:
+            wipeable = _kept_frames_to_wipe(project, idx, stem)
+            if wipeable and wipeable != vs.wipe_at_start:
+                fail(
+                    stem, step,
+                    f"left out: has {wipeable} kept frame(s) that processing "
+                    "would replace — run it on its own or start a new batch",
+                )
     save_batch_state(project, state)
     n = len(state.stems)
     usable = [s for s in state.stems if not state.videos[s].failed]
@@ -341,9 +380,12 @@ def _run_batch_inner(
     def label(stem: str) -> str:
         return f"[{state.stems.index(stem) + 1}/{n}] {stem}"
 
-    def release() -> None:
-        if release_models:
-            _release_pipeline_models()
+    def release_between_phases() -> None:
+        # Unconditional: the next phase loads a different model family, and
+        # keeping the previous one resident is exactly what batch mode is
+        # for avoiding. Only the final release honours ``release_models``
+        # (the queue skips it when another job for this project is next).
+        _release_pipeline_models()
 
     def stopped() -> bool:
         if stop():
@@ -385,7 +427,7 @@ def _run_batch_inner(
             progress.stage_done("scan", message=f"{done}/{len(todo)} videos scanned or cached")
             state.phase = "identify"
             save_batch_state(project, state)
-            release()
+            release_between_phases()
         else:
             progress.stage_done("scan", message="done before resume")
 
@@ -402,6 +444,8 @@ def _run_batch_inner(
                 if stopped():
                     return state
                 vs = state.videos[stem]
+                vs.identify_started = True
+                save_batch_state(project, state)
                 try:
                     kept, rejected = _identify_one(
                         project, stem_to_idx[stem], stem, thresholds,
@@ -421,7 +465,7 @@ def _run_batch_inner(
             )
             state.phase = "awaiting_tag" if project.pause_before_tag else "tag"
             save_batch_state(project, state)
-            release()
+            release_between_phases()
         else:
             progress.stage_done("identify", message="done before resume")
 
@@ -452,10 +496,14 @@ def _run_batch_inner(
                 vs = state.videos[stem]
                 idx = stem_to_idx.get(stem)
                 try:
-                    if idx is None:
-                        raise ValueError("source no longer in project")
-                    preserve = _preserve_set_from_refs_by_slug(
-                        project, _refs_by_character(project, idx),
+                    # A source removed after identify can still be tagged;
+                    # without its refs there's no preserve set, but resume
+                    # only tags untagged sidecars, so curated tags survive.
+                    preserve = (
+                        _preserve_set_from_refs_by_slug(
+                            project, _refs_by_character(project, idx),
+                        )
+                        if idx is not None else None
                     )
                     _run_tag_stage(
                         project=project, video_stem=stem, thresholds=thresholds,
@@ -486,7 +534,47 @@ def _run_batch_inner(
         )
         return state
     finally:
-        release()
+        if release_models:
+            _release_pipeline_models()
+
+
+def _kept_frames_to_wipe(project: Project, source_idx: int, stem: str) -> int:
+    """Kept frames (originals, not crop derivatives) that an identify run on
+    this video would delete — the same count the wipe-preview modal shows."""
+    from neme_anima.pipeline import (
+        _kept_frame_owners,
+        _preserve_set_from_refs_by_slug,
+        _refs_by_character,
+    )
+    from neme_anima.storage.project import CROP_SUFFIX
+
+    if not project.kept_dir.exists():
+        return 0
+    preserve = _preserve_set_from_refs_by_slug(
+        project, _refs_by_character(project, source_idx),
+    )
+    owners = _kept_frame_owners(project, stem)
+    prefix = f"{stem}__"
+    n = 0
+    for f in project.kept_dir.iterdir():
+        if (
+            f.is_file() and f.suffix == ".png" and f.name.startswith(prefix)
+            and not f.stem.endswith(CROP_SUFFIX)
+        ):
+            owner = owners.get(f.stem)
+            if owner is not None and owner not in preserve:
+                n += 1
+    return n
+
+
+def discard_batch_state(project: Project) -> bool:
+    """Forget the saved batch (frames already written stay). Returns True if
+    there was one."""
+    path = batch_state_path(project)
+    if path.is_file():
+        path.unlink()
+        return True
+    return False
 
 
 def _scan_one(
@@ -548,6 +636,7 @@ __all__ = [
     "VideoState",
     "batch_state_path",
     "batch_summary",
+    "discard_batch_state",
     "load_batch_state",
     "new_batch_state",
     "run_extract_batch",

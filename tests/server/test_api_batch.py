@@ -145,3 +145,15 @@ async def test_runner_dispatches_batch_with_cancel_token(project, monkeypatch):
     assert seen["should_stop"]() is False
     cancel.set()
     assert seen["should_stop"]() is True
+
+
+async def test_discard_batch(client, project):
+    save_batch_state(project, new_batch_state(project, [0]))
+    r = await client.delete(f"/api/projects/{project.slug}/batch")
+    assert r.status_code == 204
+    body = (await client.get(f"/api/projects/{project.slug}/batch")).json()
+    assert body["state"] is None
+    # Refused while a batch is queued.
+    await client.post(f"/api/projects/{project.slug}/sources/extract-batch", json={})
+    r = await client.delete(f"/api/projects/{project.slug}/batch")
+    assert r.status_code == 409

@@ -32,8 +32,16 @@
   let slug = $derived(projectsStore.active?.slug ?? null);
   let job = $derived(slug ? jobsStore.latestBatch(slug) : null);
   let jobError = $derived(job ? queueStore.errorFor(job.job_id) : null);
+  let queueItem = $derived(
+    job ? queueStore.items.find((i) => i.job_id === job.job_id) ?? null : null,
+  );
+  // The queue item's status is authoritative: a cancelled batch leaves its
+  // later stages "pending" forever, so deriving activity from stages alone
+  // would keep the panel locked until a reload. Stages are only the
+  // fallback for the moment between submit and the first queue.update.
   let jobActive = $derived.by(() => {
     if (!job) return false;
+    if (queueItem) return queueItem.status === "pending" || queueItem.status === "running";
     if (jobError) return false;
     return !job.stages.every((s) => s.status === "done")
       && !job.stages.some((s) => s.status === "failed");
@@ -79,7 +87,7 @@
   let lastTerminal = $state<string | null>(null);
   $effect(() => {
     if (!job || jobActive) return;
-    const key = `${job.job_id}:${jobError ?? ""}:${job.stages.map((s) => s.status).join()}`;
+    const key = `${job.job_id}:${queueItem?.status ?? ""}:${jobError ?? ""}:${job.stages.map((s) => s.status).join()}`;
     if (key === lastTerminal) return;
     lastTerminal = key;
     void refresh();
@@ -162,6 +170,13 @@
     }
   }
 
+  async function discard() {
+    if (!slug || batchBusy) return;
+    if (!confirm("Forget the interrupted batch? Frames it already wrote stay.")) return;
+    await api.discardBatch(slug);
+    await refresh();
+  }
+
   const PHASE_LABEL: Record<string, string> = {
     scan: "detection",
     identify: "identification",
@@ -206,6 +221,13 @@
           disabled={batchBusy}
           class="px-3 py-1 text-xs rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 border border-amber-500/40 disabled:opacity-50"
         >Resume batch</button>
+        <button
+          type="button"
+          onclick={discard}
+          disabled={batchBusy}
+          title="Forget this batch; frames it already wrote stay"
+          class="px-2 py-1 text-xs rounded text-amber-200/80 hover:text-amber-100 disabled:opacity-50"
+        >Discard</button>
       </div>
     {/if}
 

@@ -207,6 +207,9 @@ export const resumeBatch = (slug: string) =>
     { method: "POST" },
   );
 
+export const discardBatch = (slug: string) =>
+  request<void>(`/api/projects/${encodeURIComponent(slug)}/batch`, { method: "DELETE" });
+
 export const getBatch = (slug: string) =>
   request<BatchInfo>(`/api/projects/${encodeURIComponent(slug)}/batch`);
 

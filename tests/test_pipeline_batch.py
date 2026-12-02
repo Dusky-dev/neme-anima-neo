@@ -295,6 +295,181 @@ def test_removed_source_marked_failed_on_resume(project, calls, monkeypatch):
     assert "no longer in project" in state.videos["ep2"].error
 
 
+def test_models_released_between_phases_even_when_queue_keeps_them(project, calls):
+    # release_models=False (another job for this project is queued) must only
+    # skip the FINAL release, never the between-phase ones.
+    pb.run_extract_batch(project=project, release_models=False)
+    kinds = [c[0] for c in calls]
+    assert kinds.count("release") == 2
+    assert kinds[-1] == "tag"
+    assert kinds.index("release") < kinds.index("identify")
+
+
+def test_resume_never_demotes_identified_video(project, calls, monkeypatch):
+    project.pause_before_tag = True
+    project.save()
+
+    class _DieAtGate(_RecordingProgress):
+        def wait_for_resume(self, *, message: str = "") -> None:
+            raise _Crash()
+
+    with pytest.raises(_Crash):
+        pb.run_extract_batch(project=project, progress=_DieAtGate())
+    # ep1's video goes missing and its ref is opted out — neither matters
+    # for tagging, which is all that's left.
+    Path(project.sources[0].path).unlink()
+    ref = project.characters[0].refs[0].path
+    project.set_excluded_refs(0, [ref], character_slug=project.characters[0].slug)
+    calls.clear()
+    state = pb.run_extract_batch(project=project, resume=True)
+    assert state.videos["ep1"].identify == "done"
+    assert state.videos["ep1"].tag == "done"
+    assert ("tag", "ep1") in calls
+
+
+# ---------------- file-level: real wipe / identify / tag ----------------
+
+
+def _record(stem: str, i: int, slug: str = "default"):
+    from neme_anima.storage.metadata import FrameRecord
+
+    return FrameRecord(
+        filename=f"{stem}__s0_t{i}_f{i}", kept=True, scene_idx=0, tracklet_id=i,
+        frame_idx=i, timestamp_seconds=0.0, bbox=(0, 0, 8, 8), ccip_distance=0.1,
+        sharpness=1.0, visibility=1.0, aspect=1.0, score=1.0, video_stem=stem,
+        character_slug=slug,
+    )
+
+
+@pytest.fixture
+def file_level(project, monkeypatch):
+    """Real _identify_one (wipe + write + dedup hook) and real tag stage, with
+    the model-backed pieces replaced: identify writes 3 kept frames per video,
+    dedup removes nothing, the tagger returns fixed tags."""
+    from neme_anima import pipeline
+    from neme_anima.output import OutputWriter
+
+    log: list[tuple[str, str]] = []
+
+    def identify_and_save(*, project, video_stem, writer, **_kw):
+        log.append(("identify", video_stem))
+        for i in range(3):
+            writer.write_kept_image(_record(video_stem, i), np.zeros((16, 16, 3), np.uint8))
+        return 3, 0
+
+    class _Report:
+        removed = 0
+
+    class _Tagger:
+        def __init__(self, cfg):
+            pass
+
+        def tag(self, arr):
+            return type("R", (), {"text": "auto, tags"})()
+
+    class _Video:
+        def __init__(self, path):
+            pass
+
+    monkeypatch.setattr(pb, "_scan_one", lambda *a: log.append(("scan", a[2])))
+    monkeypatch.setattr(pipeline, "_identify_and_save", identify_and_save)
+    monkeypatch.setattr(pipeline, "Tagger", _Tagger)
+    monkeypatch.setattr(pipeline, "_release_pipeline_models", lambda: None)
+    monkeypatch.setattr("neme_anima.dedup.dedup_kept_for_video", lambda **kw: _Report())
+    monkeypatch.setattr("neme_anima.video.Video", _Video)
+    monkeypatch.setattr(OutputWriter, "read_tracklets", lambda self: [])
+    return log
+
+
+def test_frames_deleted_at_gate_stay_deleted_after_crash(project, file_level):
+    project.pause_before_tag = True
+    project.save()
+    victim = project.kept_dir / "ep2__s0_t1_f1.png"
+
+    class _CurateThenDie(_RecordingProgress):
+        def wait_for_resume(self, *, message: str = "") -> None:
+            # The user deletes a frame during review; then the server dies.
+            victim.unlink()
+            victim.with_suffix(".txt").unlink()
+            raise _Crash()
+
+    with pytest.raises(_Crash):
+        pb.run_extract_batch(project=project, progress=_CurateThenDie())
+    assert len(list(project.kept_dir.glob("*.png"))) == 8
+
+    file_level.clear()
+    state = pb.run_extract_batch(project=project, resume=True, progress=_RecordingProgress())
+    assert state.complete
+    assert [c for c in file_level if c[0] == "identify"] == []  # nothing re-identified
+    assert not victim.exists()
+    pngs = sorted(project.kept_dir.glob("*.png"))
+    assert len(pngs) == 8
+    for png in pngs:
+        assert png.with_suffix(".txt").read_text().startswith("auto, tags")
+
+
+def test_resume_leaves_out_video_curated_since_the_crash(project, file_level, monkeypatch):
+    real_identify_one = pb._identify_one
+
+    def crash_at_ep2(project, idx, stem, thresholds, progress):
+        if stem == "ep2":
+            raise _Crash()
+        return real_identify_one(project, idx, stem, thresholds, progress)
+
+    monkeypatch.setattr(pb, "_identify_one", crash_at_ep2)
+    with pytest.raises(_Crash):
+        pb.run_extract_batch(project=project)
+    st = pb.load_batch_state(project)
+    assert st.videos["ep2"].identify_started  # crashed inside identify → redo OK
+    assert not st.videos["ep3"].identify_started
+
+    # Meanwhile the user extracts + curates ep3 on its own.
+    from neme_anima.output import OutputWriter
+    w = OutputWriter(project=project, video_stem="ep3")
+    w.write_kept_image(_record("ep3", 7), np.zeros((16, 16, 3), np.uint8))
+    (project.kept_dir / "ep3__s0_t7_f7.txt").write_text("hand, curated")
+
+    monkeypatch.setattr(pb, "_identify_one", real_identify_one)
+    state = pb.run_extract_batch(project=project, resume=True)
+    assert state.complete
+    assert state.videos["ep2"].identify == "done"  # redone: it had started
+    assert state.videos["ep3"].identify == "failed"
+    assert "left out" in state.videos["ep3"].error
+    assert (project.kept_dir / "ep3__s0_t7_f7.txt").read_text() == "hand, curated"
+    assert not (project.kept_dir / "ep3__s0_t0_f0.png").exists()
+
+
+def test_resume_keeps_videos_the_user_opted_in_to_wipe(project, file_level, monkeypatch):
+    from neme_anima.output import OutputWriter
+
+    # ep3 already has kept frames and the user ticked it for the batch.
+    OutputWriter(project=project, video_stem="ep3").write_kept_image(
+        _record("ep3", 7), np.zeros((16, 16, 3), np.uint8),
+    )
+    real_identify_one = pb._identify_one
+
+    def crash_at_ep2(project, idx, stem, thresholds, progress):
+        if stem == "ep2":
+            raise _Crash()
+        return real_identify_one(project, idx, stem, thresholds, progress)
+
+    monkeypatch.setattr(pb, "_identify_one", crash_at_ep2)
+    with pytest.raises(_Crash):
+        pb.run_extract_batch(project=project)
+    assert pb.load_batch_state(project).videos["ep3"].wipe_at_start == 1
+    monkeypatch.setattr(pb, "_identify_one", real_identify_one)
+    state = pb.run_extract_batch(project=project, resume=True)
+    assert state.videos["ep3"].identify == "done"
+    assert not (project.kept_dir / "ep3__s0_t7_f7.png").exists()  # consented wipe
+
+
+def test_discard_batch_state(project, calls):
+    assert pb.discard_batch_state(project) is False
+    pb.save_batch_state(project, pb.new_batch_state(project, [0]))
+    assert pb.discard_batch_state(project) is True
+    assert pb.load_batch_state(project) is None
+
+
 # ---------------- tag-stage resume (real files, stub tagger) ----------------
 
 

@@ -304,6 +304,20 @@ async def get_batch(
     }
 
 
+@router.delete("/{slug}/batch", status_code=204)
+async def discard_batch(
+    request: Request,
+    project: Project = Depends(deps.get_project),  # noqa: B008
+) -> Response:
+    """Forget an interrupted batch. Frames it already wrote stay on disk."""
+    from neme_anima.pipeline_batch import discard_batch_state
+
+    if _active_batch_job(request, project) is not None:
+        raise HTTPException(status_code=409, detail="a batch is queued or running")
+    discard_batch_state(project)
+    return Response(status_code=204)
+
+
 @router.post("/{slug}/sources/extract-batch", status_code=202)
 async def extract_batch(
     body: ExtractBatchBody,
