@@ -415,6 +415,7 @@ def _run_extract_inner(
         dedup_report = dedup_kept_for_video(
             project=project, video_stem=video_stem,
             cfg=thresholds.dedup, progress=progress,
+            active_slugs={slug for slug, refs in refs_by_slug.items() if refs},
         )
 
         _run_tag_stage(
@@ -917,6 +918,7 @@ def _run_rerun_inner(
         dedup_report = dedup_kept_for_video(
             project=project, video_stem=video_stem,
             cfg=thresholds.dedup, progress=progress,
+            active_slugs={slug for slug, refs in refs_by_slug.items() if refs},
         )
 
         _run_tag_stage(

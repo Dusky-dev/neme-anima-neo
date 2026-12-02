@@ -20,7 +20,7 @@ For each video:
 4. CCIP matches tracklets to each character's reference images and assigns tracklets to whichever character scores best (or rejects them if no character matches).
 5. 1–3 frames per kept tracklet are picked by sharpness, visibility, and aspect ratio.
 6. Each pick is cropped at longest-side 1024 with the original background.
-7. CCIP runs over the kept crops a second time to drop near-duplicates inside a sliding window.
+7. CCIP runs over the kept crops a second time to drop near-duplicates inside a sliding window — and, optionally, across videos (see below).
 8. WD14 EVA02-Large v3 writes a kohya-style `.txt` next to each `.png`.
 
 Detections and tracklets are cached so threshold re-runs skip the slow stages.
@@ -120,6 +120,25 @@ Re-run with new thresholds (skips detection + tracking):
 uv run neme-anima project rerun projects/megumin --video ep01
 ```
 
+Duplicates across videos (the same shot kept from several episodes — OP/ED,
+recaps, reused animation). The per-video dedup never compares two videos; this
+does, and keeps the best-scoring copy of each shot:
+
+```sh
+uv run neme-anima project dedup-videos projects/megumin          # scan, saves a preview, moves nothing
+uv run neme-anima project dedup-videos projects/megumin --apply  # remove what the preview lists
+```
+
+Settings → Dedup → **cross video** makes every extract, re-process and batch do
+this automatically. An automatic run only ever removes frames from the video
+(and characters) it just processed: frames of other videos, and of characters
+that weren't re-extracted, always win. Off by default. Matching uses the same
+CCIP threshold as the per-video pass (0.02): on real anime images, re-encoded,
+shifted, rescaled or slightly re-cropped copies of a frame measured 0.001–0.026
+from the original, while different images (including the same character in a
+different shot) measured 0.047 and up. A frame is removed only if it is itself
+within the threshold of the copy that's kept (no chaining through a third frame).
+
 ## Web UI
 
 After cloning the repository, or after `git pull` when updating, install/update the frontend dependencies and rebuild the static UI bundle:
@@ -147,6 +166,11 @@ Videos that already have kept frames are listed first and left out unless you
 tick them (processing replaces their frames). With "pause before tagging" on,
 the batch pauses once, after every video is identified. If the server stops
 mid-batch, a **Resume batch** button appears.
+
+**Duplicates across videos → Scan** compares every video's kept frames and
+shows each group (kept copy in green, removed copies in red, loosest matches
+first) before anything moves; **Remove** moves the duplicates to `rejected/`.
+Frames that changed since the scan are skipped.
 
 ![Sources tab](docs/neme-anima_extract.png)
 

@@ -109,6 +109,12 @@ class DedupConfig:
     lookback_frames: int = 1000       # max frame_idx delta; 0 = unlimited
     move_to_rejected: bool = True     # False = delete; True = move to rejected/
     embed_batch_size: int = 64        # crops per GPU forward pass during embedding
+    # Also compare kept crops of DIFFERENT videos (no time window), so a shot
+    # repeated across episodes (OP/ED, recaps) is kept once. Off by default:
+    # without a window, visually similar but distinct shots can collapse too
+    # — see the class docstring. Only the video(s) just processed can lose
+    # frames; other videos' frames are never demoted by an automatic run.
+    cross_video: bool = False
 
 
 @dataclass

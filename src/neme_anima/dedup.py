@@ -19,8 +19,10 @@ character.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -207,8 +209,17 @@ def dedup_kept_for_video(
     video_stem: str,
     cfg: DedupConfig,
     progress: PipelineProgress | None = None,
+    cross_video: bool | None = None,
+    active_slugs: set[str] | None = None,
 ) -> DedupReport:
     """Embed kept crops, group locally near-duplicates, demote the losers.
+
+    With ``cross_video`` (default: ``cfg.cross_video``) this video's crops
+    are then also compared with every other video's — see
+    :func:`dedup_across_videos`. Only this video's frames of
+    ``active_slugs`` (the characters this run regenerated; ``None`` = all)
+    can lose out. The batch passes ``False`` and runs one pass over all its
+    videos at the end.
 
     Always runs. ``cfg.lookback_frames`` restricts duplicate-eligibility
     to crops whose ``frame_idx`` differs by at most that many frames;
@@ -228,6 +239,8 @@ def dedup_kept_for_video(
         _kept_pngs_for_video(project, video_stem),
         key=lambda p: _frame_idx_for_stem(p.stem),
     )
+    if cross_video is None:
+        cross_video = cfg.cross_video
     if not pngs:
         progress.stage_start("dedup", "Dedup", message="no kept frames")
         progress.stage_done("dedup", message="0 kept frames")
@@ -282,17 +295,24 @@ def dedup_kept_for_video(
     if drop_indices:
         _append_dedup_metadata(project, video_stem, pngs, drop_indices)
 
-    progress.stage_done(
-        "dedup",
-        message=(
-            f"{len(drop_indices)} duplicate{'s' if len(drop_indices) != 1 else ''} "
-            f"in {len(multi_groups)} group{'s' if len(multi_groups) != 1 else ''}"
-        ),
+    message = (
+        f"{len(drop_indices)} duplicate{'s' if len(drop_indices) != 1 else ''} "
+        f"in {len(multi_groups)} group{'s' if len(multi_groups) != 1 else ''}"
     )
+    removed, groups_found = len(drop_indices), len(multi_groups)
+    if cross_video:
+        cross = dedup_across_videos(
+            project=project, cfg=cfg, targets={video_stem: active_slugs},
+            progress=progress, stage="dedup",
+        )
+        removed += cross.removed
+        groups_found += len(cross.groups)
+        message += f" · {cross.removed} across videos"
+    progress.stage_done("dedup", message=message)
     return DedupReport(
         inspected=len(pngs),
-        groups_found=len(multi_groups),
-        removed=len(drop_indices),
+        groups_found=groups_found,
+        removed=removed,
         threshold=cfg.distance_threshold,
     )
 
@@ -342,3 +362,498 @@ def _append_dedup_metadata(
             # mis-attributed dedup losses.
             character_slug=prev.character_slug,
         ))
+
+
+# ---------------------------------------------------------------------------
+# Cross-video dedup
+# ---------------------------------------------------------------------------
+#
+# The per-video pass above never compares two different videos, so the same
+# shot repeated across episodes (OP/ED, recaps, flashbacks, reused animation)
+# lands in the dataset once per episode. This pass compares kept crops of
+# DIFFERENT videos with no time window — the threshold alone decides. Same-
+# video pairs are left to the windowed per-video pass.
+#
+# Safety rules:
+# * Only crops of the same character are compared ("duplicate for character"
+#   makes intentional identical copies under another character).
+# * Only *target* frames can be demoted. An automatic run targets the video
+#   it just processed, and only that video's ACTIVE characters (the ones its
+#   scoped wipe regenerated); every other frame is protected — it can make a
+#   target a duplicate, but always survives. The manual "all videos" scan
+#   targets everything and is previewed before anything moves.
+# * No chaining: a frame is dropped only if it is itself within the threshold
+#   of the frame that's kept (a~b, b~c doesn't drop a and c together).
+# * ``_crop.png`` derivatives aren't frames and are skipped.
+
+# ``targets``: ``{video_stem: active character slugs, or None for all}``;
+# ``None`` for the whole mapping = every frame of every video.
+Targets = dict[str, set[str] | None] | None
+
+
+@dataclass(frozen=True)
+class CrossVideoDrop:
+    name: str        # png filename
+    distance: float  # CCIP distance to the group's keeper
+
+
+@dataclass(frozen=True)
+class CrossVideoGroup:
+    character_slug: str
+    keeper: str                       # png filename that stays
+    drops: tuple[CrossVideoDrop, ...]
+
+    @property
+    def max_distance(self) -> float:
+        return max((d.distance for d in self.drops), default=0.0)
+
+
+@dataclass(frozen=True)
+class CrossDedupReport:
+    inspected: int
+    groups: tuple[CrossVideoGroup, ...]
+    removed: int                   # files actually moved (0 on a dry run)
+    removed_by_stem: dict[str, int]
+    threshold: float
+
+    @property
+    def drop_count(self) -> int:
+        return sum(len(g.drops) for g in self.groups)
+
+
+FEATURE_CACHE_NAME = "ccip_kept_features.npz"
+_DEFAULT_BLOCK = 256
+
+
+def _source_stems(project: Project) -> list[str]:
+    """Video stems, longest first (so ``ep01ext`` wins over ``ep01``)."""
+    return sorted((project.video_stem(i) for i in range(len(project.sources))),
+                  key=len, reverse=True)
+
+
+def _stem_for(name: str, stems: list[str]) -> str | None:
+    """Video stem of an output filename (longest matching ``<stem>__``)."""
+    for s in stems:
+        if name.startswith(f"{s}__"):
+            return s
+    return None
+
+
+def _last_records(project: Project) -> dict[str, FrameRecord]:
+    """Last metadata row per filename (the log is append-only)."""
+    out: dict[str, FrameRecord] = {}
+    for rec in MetadataLog(project.metadata_path).iter_records():
+        out[rec.filename] = rec
+    return out
+
+
+def _feature_cache_path(project: Project) -> Path:
+    return project.root / "output" / "cache" / FEATURE_CACHE_NAME
+
+
+def _file_key(p: Path) -> tuple[int, int]:
+    st = p.stat()
+    return st.st_mtime_ns, st.st_size
+
+
+def _embed_with_cache(
+    project: Project,
+    pngs: list[Path],
+    *,
+    batch_size: int,
+    extract: Callable[..., Any] | None = None,
+    on_progress: Callable[[int, int], None] | None = None,
+) -> np.ndarray:
+    """CCIP features for ``pngs``, reusing ``ccip_kept_features.npz``.
+
+    Keyed by filename + mtime + size, so an edited/re-cropped file is
+    re-embedded. The cache is rewritten with exactly the current set, so it
+    never grows past the project's kept frames.
+    """
+    if extract is None:
+        from imgutils.metrics import ccip_batch_extract_features
+        from PIL import Image
+
+        def extract(paths: list[Path]) -> np.ndarray:
+            return np.asarray(ccip_batch_extract_features(
+                [Image.open(p).convert("RGB") for p in paths]))
+
+    cache_path = _feature_cache_path(project)
+    cached: dict[tuple[str, int, int], np.ndarray] = {}
+    try:
+        with np.load(cache_path, allow_pickle=False) as z:
+            for name, mt, sz, feat in zip(
+                z["names"], z["mtimes"], z["sizes"], z["feats"], strict=True,
+            ):
+                cached[(str(name), int(mt), int(sz))] = feat
+    except (OSError, KeyError, ValueError):
+        cached = {}
+
+    keys = [(p.name, *_file_key(p)) for p in pngs]
+    feats: list[np.ndarray | None] = [cached.get(k) for k in keys]
+    missing = [i for i, f in enumerate(feats) if f is None]
+    for start in range(0, len(missing), batch_size):
+        chunk = missing[start:start + batch_size]
+        out = extract([pngs[i] for i in chunk])
+        for i, f in zip(chunk, out, strict=True):
+            feats[i] = np.asarray(f, dtype=np.float32)
+        if on_progress:
+            on_progress(min(start + batch_size, len(missing)), len(missing))
+    if not pngs:
+        return np.zeros((0, 0), dtype=np.float32)
+    arr = np.stack(feats).astype(np.float32)  # type: ignore[arg-type]
+
+    if missing or len(cached) != len(keys):
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache_path.with_name(cache_path.name + ".tmp")
+        with open(tmp, "wb") as fh:
+            np.savez(
+                fh,
+                names=np.array([k[0] for k in keys]),
+                mtimes=np.array([k[1] for k in keys], dtype=np.int64),
+                sizes=np.array([k[2] for k in keys], dtype=np.int64),
+                feats=arr,
+            )
+        tmp.replace(cache_path)
+    return arr
+
+
+def _ccip_distances(feats: list[np.ndarray]) -> np.ndarray:
+    from imgutils.metrics import ccip_batch_differences
+
+    return np.asarray(ccip_batch_differences(feats), dtype=np.float64)
+
+
+def cross_video_edges(
+    features: np.ndarray,
+    video_of: list[str],
+    is_target: list[bool],
+    threshold: float,
+    *,
+    block: int = _DEFAULT_BLOCK,
+    distances: Callable[..., Any] | None = None,
+) -> list[tuple[int, int, float]]:
+    """``(i, j, distance)`` for pairs from DIFFERENT videos closer than
+    ``threshold``, skipping pairs where neither side is a target (they can't
+    change what gets demoted). The metric runs on blocks of at most
+    ``2 * block`` rows, never the whole project at once — its output is
+    exactly the matching sub-matrix of the full one."""
+    distances = distances or _ccip_distances
+    by_video: dict[str, list[int]] = {}
+    for i, v in enumerate(video_of):
+        by_video.setdefault(v, []).append(i)
+    vids = sorted(by_video)
+    edges: list[tuple[int, int, float]] = []
+    for ai, va in enumerate(vids):
+        for vb in vids[ai + 1:]:
+            ia, ib = by_video[va], by_video[vb]
+            if not any(is_target[i] for i in ia) and not any(is_target[j] for j in ib):
+                continue
+            for sa in range(0, len(ia), block):
+                ca = ia[sa:sa + block]
+                for sb in range(0, len(ib), block):
+                    cb = ib[sb:sb + block]
+                    d = distances([features[i] for i in ca] + [features[j] for j in cb])
+                    sub = np.asarray(d)[:len(ca), len(ca):]
+                    for x, y in zip(*np.nonzero(sub < threshold), strict=True):
+                        i, j = ca[int(x)], cb[int(y)]
+                        if is_target[i] or is_target[j]:
+                            edges.append((i, j, float(sub[x, y])))
+    return edges
+
+
+def assign_duplicates(
+    n: int,
+    edges: list[tuple[int, int, float]],
+    is_target: list[bool],
+    scores: list[float],
+) -> dict[int, list[tuple[int, float]]]:
+    """``{keeper: [(dropped, distance), ...]}`` without chaining.
+
+    Protected frames are visited first (they always stay and act as
+    keepers), then targets from best score down. A target with an edge to an
+    existing keeper is dropped against the nearest one; otherwise it becomes
+    a keeper itself. So every dropped frame is directly within the threshold
+    of the frame that stays — ``a~b, b~c`` never removes ``a`` and ``c``
+    because of ``b``.
+    """
+    adj: dict[int, dict[int, float]] = {}
+    for i, j, d in edges:
+        adj.setdefault(i, {})[j] = d
+        adj.setdefault(j, {})[i] = d
+    order = sorted(range(n), key=lambda i: (is_target[i], -scores[i], i))
+    keepers: set[int] = set()
+    out: dict[int, list[tuple[int, float]]] = {}
+    for i in order:
+        near = [(d, k) for k, d in adj.get(i, {}).items() if k in keepers]
+        if not is_target[i] or not near:
+            keepers.add(i)
+            continue
+        d, k = min(near)
+        out.setdefault(k, []).append((i, d))
+    return out
+
+
+def dedup_across_videos(
+    *,
+    project: Project,
+    cfg: DedupConfig,
+    targets: Targets = None,
+    dry_run: bool = False,
+    progress: PipelineProgress | None = None,
+    stage: str | None = None,
+    extract: Callable[..., Any] | None = None,
+    distances: Callable[..., Any] | None = None,
+) -> CrossDedupReport:
+    """Find (and unless ``dry_run``, demote) duplicates across videos.
+
+    ``targets`` says which frames may be demoted (see :data:`Targets`).
+    ``stage`` names an already running progress stage to post messages to;
+    the caller owns its start/done.
+    """
+    progress = progress or NULL_PROGRESS
+
+    def msg(text: str) -> None:
+        if stage:
+            progress.stage_message(stage, text)
+
+    stems = _source_stems(project)
+    records = _last_records(project)
+    pngs: list[Path] = []
+    video_of: list[str] = []
+    char_of: list[str] = []
+    if project.kept_dir.exists():
+        for p in sorted(project.kept_dir.iterdir()):
+            if not p.is_file() or p.suffix != ".png" or p.stem.endswith("_crop"):
+                continue
+            stem = _stem_for(p.name, stems)
+            if stem is None:
+                continue
+            rec = records.get(p.stem)
+            pngs.append(p)
+            video_of.append(stem)
+            char_of.append(rec.character_slug if rec is not None else "default")
+
+    def targeted(i: int) -> bool:
+        if targets is None:
+            return True
+        if video_of[i] not in targets:
+            return False
+        chars = targets[video_of[i]]
+        return chars is None or char_of[i] in chars
+
+    is_target = [targeted(i) for i in range(len(pngs))]
+    empty = CrossDedupReport(
+        inspected=len(pngs), groups=(), removed=0, removed_by_stem={},
+        threshold=cfg.distance_threshold,
+    )
+    if len(set(video_of)) < 2 or not any(is_target):
+        return empty
+
+    msg(f"across videos: embedding {len(pngs)} crops")
+    feats = _embed_with_cache(
+        project, pngs, batch_size=cfg.embed_batch_size, extract=extract,
+        on_progress=lambda done, total: msg(f"across videos: embedding {done}/{total} new crops"),
+    )
+    msg("across videos: comparing")
+
+    def score(i: int) -> float:
+        rec = records.get(pngs[i].stem)
+        return rec.score if rec is not None else 0.0
+
+    groups: list[CrossVideoGroup] = []
+    for ch in sorted(set(char_of)):
+        idx = [i for i, c in enumerate(char_of) if c == ch]
+        if len({video_of[i] for i in idx}) < 2 or not any(is_target[i] for i in idx):
+            continue
+        local_edges = cross_video_edges(
+            feats[idx], [video_of[i] for i in idx], [is_target[i] for i in idx],
+            cfg.distance_threshold, distances=distances,
+        )
+        assigned = assign_duplicates(
+            len(idx), local_edges, [is_target[i] for i in idx], [score(i) for i in idx],
+        )
+        for k, drops in assigned.items():
+            groups.append(CrossVideoGroup(
+                character_slug=ch, keeper=pngs[idx[k]].name,
+                drops=tuple(CrossVideoDrop(pngs[idx[j]].name, d) for j, d in drops),
+            ))
+    # Riskiest first: the loosest match, then the biggest group.
+    groups.sort(key=lambda g: (-g.max_distance, -len(g.drops), g.keeper))
+
+    removed_by_stem: dict[str, int] = {}
+    if not dry_run and groups:
+        removed_by_stem = demote_frames(
+            project, [d.name for g in groups for d in g.drops], cfg=cfg,
+        )
+    report = CrossDedupReport(
+        inspected=len(pngs), groups=tuple(groups),
+        removed=sum(removed_by_stem.values()), removed_by_stem=removed_by_stem,
+        threshold=cfg.distance_threshold,
+    )
+    n = report.drop_count
+    msg(f"across videos: {n} duplicate{'s' if n != 1 else ''} in {len(groups)} group"
+        f"{'s' if len(groups) != 1 else ''}" + (" (preview)" if dry_run else ""))
+    return report
+
+
+def demote_frames(project: Project, names: list[str], *, cfg: DedupConfig) -> dict[str, int]:
+    """Move kept frames (png filenames) to rejected/ — or delete them, per
+    ``cfg.move_to_rejected`` — and log them as not kept. Names that are no
+    longer in ``kept/`` are skipped. Returns ``{video_stem: count}``."""
+    stems = _source_stems(project)
+    by_stem: dict[str, list[Path]] = {}
+    for name in names:
+        p = project.kept_dir / name
+        stem = _stem_for(name, stems)
+        if stem is None or not p.is_file():
+            continue
+        by_stem.setdefault(stem, []).append(p)
+    out: dict[str, int] = {}
+    for stem, paths in by_stem.items():
+        for p in paths:
+            _move_or_delete(p, project, move_to_rejected=cfg.move_to_rejected)
+        _append_dedup_metadata(project, stem, paths, set(range(len(paths))))
+        out[stem] = len(paths)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Manual "all videos" scan: preview first, apply on confirm
+# ---------------------------------------------------------------------------
+
+DEDUP_ALL_STAGES: list[tuple[str, str]] = [("dedup_all", "Duplicates across videos")]
+PREVIEW_NAME = "cross_dedup_preview.json"
+
+
+def preview_path(project: Project) -> Path:
+    return project.root / "output" / PREVIEW_NAME
+
+
+def _stamp(p: Path) -> list[int] | None:
+    try:
+        return list(_file_key(p))
+    except OSError:
+        return None
+
+
+def run_dedup_all_scan(
+    *, project: Project, cfg: DedupConfig,
+    progress: PipelineProgress | None = None,
+    release_models: bool = True,
+    extract: Callable[..., Any] | None = None,
+    distances: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """Dry-run the cross-video pass over EVERY video and save the result as
+    the preview the UI shows. Moves nothing — :func:`apply_preview` does,
+    after the user confirms."""
+    import json
+    from datetime import UTC, datetime
+
+    progress = progress or NULL_PROGRESS
+    progress.stage_start("dedup_all", "Duplicates across videos")
+    try:
+        report = dedup_across_videos(
+            project=project, cfg=cfg, targets=None, dry_run=True,
+            progress=progress, stage="dedup_all", extract=extract, distances=distances,
+        )
+    except Exception as exc:
+        progress.stage_fail("dedup_all", f"{type(exc).__name__}: {exc}")
+        raise
+    finally:
+        if release_models and extract is None:
+            from neme_anima.pipeline import _release_pipeline_models
+
+            _release_pipeline_models()
+    kd = project.kept_dir
+    preview = {
+        "version": 2,
+        "created_at": datetime.now(UTC).isoformat(),
+        "threshold": report.threshold,
+        "inspected": report.inspected,
+        "drop_count": report.drop_count,
+        "largest_group": max((len(g.drops) + 1 for g in report.groups), default=0),
+        # Riskiest first (see dedup_across_videos). ``stamp`` = [mtime_ns,
+        # size] at scan time: apply skips any file that changed since.
+        "groups": [
+            {
+                "character": g.character_slug,
+                "keeper": g.keeper,
+                "keeper_stamp": _stamp(kd / g.keeper),
+                "max_distance": round(g.max_distance, 6),
+                "drops": [
+                    {"name": d.name, "distance": round(d.distance, 6),
+                     "stamp": _stamp(kd / d.name)}
+                    for d in g.drops
+                ],
+            }
+            for g in report.groups
+        ],
+    }
+    target = preview_path(project)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_text(json.dumps(preview, indent=2), encoding="utf-8")
+    tmp.replace(target)
+    n = report.drop_count
+    progress.stage_done(
+        "dedup_all",
+        message=f"{n} duplicate{'s' if n != 1 else ''} in {len(report.groups)} group"
+        f"{'s' if len(report.groups) != 1 else ''} — review before removing",
+    )
+    return preview
+
+
+def load_preview(project: Project) -> dict[str, Any] | None:
+    import json
+
+    try:
+        raw = json.loads(preview_path(project).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    if not isinstance(raw, dict) or raw.get("version") != 2:
+        return None
+    if not isinstance(raw.get("groups"), list):
+        return None
+    return raw
+
+
+def discard_preview(project: Project) -> None:
+    preview_path(project).unlink(missing_ok=True)
+
+
+def _unchanged(project: Project, name: Any, stamp: Any) -> bool:
+    if not isinstance(name, str) or "/" in name or "\\" in name:
+        return False
+    return stamp is not None and _stamp(project.kept_dir / name) == stamp
+
+
+def preview_actionable(project: Project, preview: dict[str, Any]) -> tuple[list[str], int]:
+    """``(drops to remove now, groups skipped)``. A group whose keeper is
+    gone or changed since the scan is skipped whole — so applying a stale
+    preview can never remove every copy of a shot — and so is any drop that
+    changed (a re-extract reuses filenames for different frames)."""
+    names: list[str] = []
+    skipped = 0
+    for g in preview["groups"]:
+        if not isinstance(g, dict) or not _unchanged(
+            project, g.get("keeper"), g.get("keeper_stamp"),
+        ):
+            skipped += 1
+            continue
+        for d in g.get("drops", []):
+            if isinstance(d, dict) and _unchanged(project, d.get("name"), d.get("stamp")):
+                names.append(d["name"])
+    return names, skipped
+
+
+def apply_preview(project: Project, *, cfg: DedupConfig) -> dict[str, int]:
+    """Demote exactly the previewed duplicates that are still as scanned
+    (see :func:`preview_actionable`). The preview is removed."""
+    preview = load_preview(project)
+    if preview is None:
+        raise FileNotFoundError("no duplicate preview to apply")
+    names, skipped = preview_actionable(project, preview)
+    removed = demote_frames(project, names, cfg=cfg)
+    discard_preview(project)
+    return {"removed": sum(removed.values()), "skipped_groups": skipped}

@@ -4,7 +4,7 @@ import type {
   ProjectListEntry, ProjectView, QueueItem, Segment,
   TagReview, TagReviewItem, TrainingConfig, TrainingConfigResponse,
   TrainingStatus, TrainingRun, TrainingCheckpoint, TrainingDatasetPreview,
-  TrainingPathCheck, TrainingLogResponse, TrainingSamplesResponse, TrainingTomlPreview, WipePreview, BatchInfo, GlobalSettings, GlobalSettingsResponse,
+  TrainingPathCheck, TrainingLogResponse, TrainingSamplesResponse, TrainingTomlPreview, WipePreview, BatchInfo, CrossDedupInfo, GlobalSettings, GlobalSettingsResponse,
 } from "./types";
 
 /** Server-side sentinel for the Frames-tab "unsorted" filter. Mirrors the
@@ -214,6 +214,22 @@ export const discardBatch = (slug: string) =>
 
 export const getBatch = (slug: string) =>
   request<BatchInfo>(`/api/projects/${encodeURIComponent(slug)}/batch`);
+
+const crossDedupUrl = (slug: string) =>
+  `/api/projects/${encodeURIComponent(slug)}/dedup-across-videos`;
+
+export const getCrossDedup = (slug: string) => request<CrossDedupInfo>(crossDedupUrl(slug));
+
+export const scanCrossDedup = (slug: string) =>
+  request<{ job_id: string }>(`${crossDedupUrl(slug)}/scan`, { method: "POST" });
+
+export const applyCrossDedup = (slug: string) =>
+  request<{ removed: number; skipped_groups: number }>(
+    `${crossDedupUrl(slug)}/apply`, { method: "POST" },
+  );
+
+export const discardCrossDedup = (slug: string) =>
+  request<void>(crossDedupUrl(slug), { method: "DELETE" });
 
 export const sourceWipePreview = (slug: string, idx: number) =>
   request<WipePreview>(
