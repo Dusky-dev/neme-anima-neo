@@ -42,7 +42,8 @@ class DirMove:
     src: Path
     dest: Path
     # "move" (will move), "moved" (done), "missing" (nothing at src),
-    # "same" (src already is dest), "blocked" (dest exists and isn't empty)
+    # "same" (src already is dest), "blocked" (dest exists and isn't empty),
+    # "symlink" (src is a link to another disk: left alone, it works as is)
     action: str
 
 
@@ -72,12 +73,14 @@ def plan_moves() -> list[DirMove]:
     moved automatically on any start anyway)."""
     if locations.repo_root() is None:
         return []
+    legacy_state = locations.legacy_state_dir()
+    had_legacy_state = legacy_state.exists()
     state = locations.state_dir()
-    out = [DirMove(
-        "server state", locations.legacy_state_dir(), state,
-        "missing" if not locations.legacy_state_dir().exists()
-        else "same" if _same(locations.legacy_state_dir(), state) else "blocked",
-    )]
+    if not legacy_state.exists():
+        state_action = "moved" if had_legacy_state else "missing"
+    else:
+        state_action = "same" if _same(legacy_state, state) else "blocked"
+    out = [DirMove("server state", legacy_state, state, state_action)]
     for label, src, dest in (
         ("projects", locations.legacy_projects_dir(), locations.projects_dir()),
         ("diffusion-pipe", locations.legacy_diffusion_pipe_dir(), locations.diffusion_pipe_dir()),
@@ -85,6 +88,10 @@ def plan_moves() -> list[DirMove]:
     ):
         if not src.exists():
             action = "missing"
+        elif src.is_symlink():
+            # Usually a folder kept on another disk on purpose; moving it
+            # would copy all of it into the checkout. It keeps working.
+            action = "symlink"
         elif _same(src, dest):
             action = "same"
         elif dest.exists() and not _is_empty_dir(dest):

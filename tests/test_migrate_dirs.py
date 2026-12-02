@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 
 import pytest
@@ -61,7 +62,7 @@ def test_plan_reports_each_folder(legacy):
     repo, _home = legacy
     moves = {m.label: m for m in plan_moves()}
     # The state dir was adopted by resolving it.
-    assert moves["server state"].action == "missing"
+    assert moves["server state"].action == "moved"
     assert (repo / ".neme-anima" / "db.sqlite").is_file()
     assert {moves[k].action for k in ("projects", "diffusion-pipe", "training weights")} == {"move"}
     assert moves["projects"].dest == repo / "projects"
@@ -129,3 +130,17 @@ def test_rewriter_matches_whole_path_components_only(tmp_path):
     assert rw(f"{old}") == f"{new}"
     assert rw(f'"{old}-old/a"') == f'"{old}-old/a"'
     assert rw(f'"/mnt{old}/a"') == f'"/mnt{old}/a"'
+
+
+def test_symlinked_legacy_folder_is_left_alone(legacy, tmp_path):
+    _repo, home = legacy
+    elsewhere = tmp_path / "bigdisk" / "models"
+    elsewhere.mkdir(parents=True)
+    (elsewhere / "w.safetensors").write_bytes(b"w")
+    link = home / ".cache" / "neme-anima" / "models"
+    shutil.rmtree(link)
+    os.symlink(elsewhere, link)
+    moves = {m.label: m for m in plan_moves()}
+    assert moves["training weights"].action == "symlink"
+    run_migration(list(moves.values()))
+    assert link.is_symlink() and (elsewhere / "w.safetensors").exists()

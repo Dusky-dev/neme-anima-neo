@@ -304,6 +304,7 @@ def migrate_dirs(
         "move": "[cyan]will move[/cyan]", "moved": "[green]moved[/green]",
         "missing": "[dim]nothing there[/dim]", "same": "[dim]already in place[/dim]",
         "blocked": "[yellow]skipped: destination already exists[/yellow]",
+        "symlink": "[yellow]skipped: it's a link to another folder (works as is)[/yellow]",
     }
     for m in moves:
         console.print(f"{m.label:<17} {labels[m.action]}  {m.src} -> {m.dest}")
