@@ -778,11 +778,14 @@ async def get_cross_dedup(
     _delete"`` (rejected/, but the project deletes rejected frames when their
     video is next processed) or ``"deleted"``.
     """
-    from neme_anima.dedup import load_preview, preview_actionable
+    from neme_anima.dedup import has_crop, load_preview, preview_actionable
     from neme_anima.server.api.projects import _resolve_current_thresholds
 
     preview = load_preview(project)
-    still = len(preview_actionable(project, preview)[0]) if preview is not None else 0
+    names = preview_actionable(project, preview)[0] if preview is not None else []
+    # Removing a frame deletes its hand-made crop (crops aren't moved to
+    # rejected/), so the confirmation has to say how many that is.
+    crops_lost = sum(1 for n in names if has_crop(project.kept_dir / n))
     active = _active_project_jobs(request, project, {"dedup_all"})
     if not _resolve_current_thresholds(project).dedup.move_to_rejected:
         removal = "deleted"
@@ -792,7 +795,8 @@ async def get_cross_dedup(
         removal = "rejected"
     return {
         "preview": preview,
-        "still_kept": still,
+        "still_kept": len(names),
+        "crops_lost": crops_lost,
         "removal": removal,
         "active_job_id": active[0].job_id if active else None,
     }

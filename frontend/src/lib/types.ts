@@ -435,6 +435,8 @@ export interface CrossDedupInfo {
     groups: CrossDedupGroup[];
   } | null;
   still_kept: number;
+  /** Of those, how many have a hand-made crop — deleted, not moved. */
+  crops_lost: number;
   /** Where removed frames go — decides how the confirmation is worded. */
   removal: "rejected" | "rejected_auto_delete" | "deleted";
   active_job_id: string | null;

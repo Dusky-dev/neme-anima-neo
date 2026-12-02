@@ -425,6 +425,13 @@ FEATURE_CACHE_NAME = "ccip_kept_features.npz"
 _DEFAULT_BLOCK = 256
 
 
+def has_crop(png: Path) -> bool:
+    """Whether a kept frame has a hand-made crop. Demoting the frame deletes
+    the crop (see :func:`_move_or_delete`), so such frames are kept first."""
+    return (png.with_name(f"{png.stem}_crop.png").exists()
+            or png.with_suffix(".crop.json").exists())
+
+
 def _source_stems(project: Project) -> list[str]:
     """Video stems, longest first (so ``ep01ext`` wins over ``ep01``)."""
     return sorted((project.video_stem(i) for i in range(len(project.sources))),
@@ -567,11 +574,14 @@ def assign_duplicates(
     edges: list[tuple[int, int, float]],
     is_target: list[bool],
     scores: list[float],
+    prefer: list[bool] | None = None,
 ) -> dict[int, list[tuple[int, float]]]:
     """``{keeper: [(dropped, distance), ...]}`` without chaining.
 
     Protected frames are visited first (they always stay and act as
-    keepers), then targets from best score down. A target with an edge to an
+    keepers), then targets — ``prefer``-ed ones first (frames the user
+    hand-cropped: removing one would delete its crop), then by best score.
+    A target with an edge to an
     existing keeper is dropped against the nearest one; otherwise it becomes
     a keeper itself. So every dropped frame is directly within the threshold
     of the frame that stays — ``a~b, b~c`` never removes ``a`` and ``c``
@@ -581,7 +591,8 @@ def assign_duplicates(
     for i, j, d in edges:
         adj.setdefault(i, {})[j] = d
         adj.setdefault(j, {})[i] = d
-    order = sorted(range(n), key=lambda i: (is_target[i], -scores[i], i))
+    pref = prefer or [False] * n
+    order = sorted(range(n), key=lambda i: (is_target[i], not pref[i], -scores[i], i))
     keepers: set[int] = set()
     out: dict[int, list[tuple[int, float]]] = {}
     for i in order:
@@ -661,6 +672,7 @@ def dedup_across_videos(
         rec = records.get(pngs[i].stem)
         return rec.score if rec is not None else 0.0
 
+
     groups: list[CrossVideoGroup] = []
     for ch in sorted(set(char_of)):
         idx = [i for i, c in enumerate(char_of) if c == ch]
@@ -672,6 +684,7 @@ def dedup_across_videos(
         )
         assigned = assign_duplicates(
             len(idx), local_edges, [is_target[i] for i in idx], [score(i) for i in idx],
+            prefer=[has_crop(pngs[i]) for i in idx],
         )
         for k, drops in assigned.items():
             groups.append(CrossVideoGroup(

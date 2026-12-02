@@ -63,7 +63,8 @@ def _write_preview(project: Project) -> None:
 async def test_no_preview(client, project):
     r = await client.get(f"/api/projects/{project.slug}/dedup-across-videos")
     assert r.json() == {
-        "preview": None, "still_kept": 0, "removal": "rejected", "active_job_id": None,
+        "preview": None, "still_kept": 0, "crops_lost": 0, "removal": "rejected",
+        "active_job_id": None,
     }
 
 
@@ -116,3 +117,10 @@ async def test_discard(client, project):
     _write_preview(project)
     r = await client.delete(f"/api/projects/{project.slug}/dedup-across-videos")
     assert r.status_code == 204 and not preview_path(project).exists()
+
+
+async def test_reports_crops_that_removal_would_delete(client, project):
+    _write_preview(project)
+    Image.new("RGB", (2, 2)).save(project.kept_dir / "ep01__s0_t1_f10_crop.png")
+    got = (await client.get(f"/api/projects/{project.slug}/dedup-across-videos")).json()
+    assert got["still_kept"] == 1 and got["crops_lost"] == 1

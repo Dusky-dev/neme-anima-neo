@@ -88,8 +88,11 @@
         + "their video is processed (Settings → auto-delete rejected).",
       deleted: "They are DELETED (Settings → Dedup → move to rejected is off) — this can't be undone.",
     }[info.removal];
+    const crops = info.crops_lost
+      ? ` ${info.crops_lost} of them have a hand-made crop, which is deleted (crops aren't kept in rejected/).`
+      : "";
     if (!confirm(
-      `Remove ${n} duplicate frame${n === 1 ? "" : "s"}? Each group keeps one frame. ${fate}`,
+      `Remove ${n} duplicate frame${n === 1 ? "" : "s"}? Each group keeps one frame. ${fate}${crops}`,
     )) return;
     busy = true;
     try {

@@ -277,7 +277,7 @@ def test_apply_skips_frames_changed_since_the_scan(project):
 
 def test_per_video_dedup_runs_the_cross_pass_when_enabled(project, monkeypatch):
     """dedup_kept_for_video with cross_video on — CCIP patched at the source."""
-    import imgutils.metrics as m
+    m = pytest.importorskip("imgutils.metrics")  # GPU dependency group
 
     a = frame(project, "ep01", 1, [0, 0], score=0.9)
     b = frame(project, "ep02", 1, [0, 0], score=0.1)
@@ -312,3 +312,12 @@ def test_config_and_global_defaults_know_the_field():
     clean = gs.sanitize({"thresholds": {"dedup": {"cross_video": True}}})
     assert clean["thresholds"]["dedup"] == {"cross_video": True}
     assert json.dumps(clean)
+
+
+def test_hand_cropped_frame_is_kept_over_a_better_scoring_copy(project):
+    a = frame(project, "ep01", 1, [0, 0], score=0.2)
+    b = frame(project, "ep02", 1, [0, 0], score=0.9)
+    Image.new("RGB", (2, 2)).save(project.kept_dir / a.replace(".png", "_crop.png"))
+    run(project)
+    assert (project.kept_dir / a).exists() and not (project.kept_dir / b).exists()
+    assert (project.kept_dir / a.replace(".png", "_crop.png")).exists()
