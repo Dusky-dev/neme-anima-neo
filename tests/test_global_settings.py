@@ -165,3 +165,22 @@ def test_builtin_defaults_cover_exposed_fields():
     assert b["thresholds"]["tag"]["exclude_tags"] == []
     assert b["project"]["pause_before_tag"] is True
     assert "api_key" not in b["project"]["llm"]
+
+
+def test_choice_fields_and_preset_are_policed():
+    clean = gs.sanitize({"training": {"caption_mode": "mixd", "preset": "character",
+                                      "optimizer_type": "AdamW8bitKahan"}})
+    assert clean["training"] == {"optimizer_type": "AdamW8bitKahan"}
+
+
+def test_corrupt_file_is_moved_aside_not_overwritten():
+    gs.settings_path().parent.mkdir(parents=True, exist_ok=True)
+    gs.settings_path().write_text('{"training": {"rank": 8},}')  # trailing comma
+    assert gs.load()["training"] == {}
+    assert "not valid JSON" in gs.file_problem()
+    r = CliRunner().invoke(app, ["settings", "set-paths", "--vae-path", "/v"])
+    assert r.exit_code == 0 and ".bad" in r.output
+    bad = gs.settings_path().with_name("training-defaults.json.bad")
+    assert bad.read_text() == '{"training": {"rank": 8},}'
+    assert gs.load()["paths"] == {"vae_path": "/v"}
+    assert gs.file_problem() is None

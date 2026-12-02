@@ -231,6 +231,13 @@
     in grey. Stored in <code class="text-slate-400">{resp.path}</code>.
   </p>
 
+  {#if resp.file_problem}
+    <div class="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+      {resp.file_problem}. Saving here moves the old file aside to
+      <code>training-defaults.json.bad</code>.
+    </div>
+  {/if}
+
   {#if errors.length}
     <div class="mb-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
       <p class="mb-1">Not saved:</p>
@@ -337,12 +344,23 @@
       {#each trainingTextKeys as key (key)}
         <label class="block">
           <span class={labelCls}>{key}</span>
+          {#if resp.choices[key]}
+            <select
+              value={trainingText[key] ?? ""}
+              onchange={(e) => (trainingText[key] = (e.target as HTMLSelectElement).value)}
+              class={inputCls}
+            >
+              <option value="">built-in ({fmt(resp.builtin.training[key])})</option>
+              {#each resp.choices[key] as opt (opt)}<option value={opt}>{opt}</option>{/each}
+            </select>
+          {:else}
           <input
             value={trainingText[key] ?? ""}
             oninput={(e) => (trainingText[key] = (e.target as HTMLInputElement).value)}
             placeholder={fmt(resp.builtin.training[key]) || "empty"}
             class={inputCls}
           />
+          {/if}
         </label>
       {/each}
       {#each trainingBoolKeys as key (key)}

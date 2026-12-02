@@ -52,6 +52,8 @@ async def test_put_then_new_project_is_seeded(client, tmp_path):
     {"training": {"trigger_token": "me"}},
     {"training": {"dit_path": "/x"}},
     {"training": {"nope": 1}},
+    {"training": {"preset": "character"}},
+    {"training": {"caption_mode": "mixd"}},
     {"thresholds": {"detect": {"track_buffer": 1}}},
     {"thresholds": {"detect": {"frame_stride": 1.5}}},
     {"thresholds": {"bogus": {}}},
@@ -74,3 +76,14 @@ async def test_delete_resets_but_keeps_paths(client):
     assert body["settings"] == {
         "paths": {"vae_path": "/v"}, "training": {}, "thresholds": {}, "project": {},
     }
+
+
+async def test_get_reports_corrupt_file_and_save_moves_it_aside(client):
+    gs.settings_path().parent.mkdir(parents=True, exist_ok=True)
+    gs.settings_path().write_text("{oops")
+    body = (await client.get("/api/settings/global")).json()
+    assert "not valid JSON" in body["file_problem"]
+    assert body["choices"]["caption_mode"] == ["tags", "nl", "mixed"]
+    r = await client.put("/api/settings/global", json={"training": {"rank": 4}})
+    assert r.status_code == 200 and r.json()["file_problem"] is None
+    assert gs.settings_path().with_name("training-defaults.json.bad").read_text() == "{oops"

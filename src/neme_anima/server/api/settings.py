@@ -30,8 +30,13 @@ class _GlobalTrainingBody(TrainingConfigBody):
         if bad:
             raise ValueError(
                 f"not allowed as a global default: {', '.join(bad)} "
-                "(trigger tokens are per character; trainer paths go under 'paths')",
+                "(trigger tokens and presets are per project; trainer paths go "
+                "under 'paths')",
             )
+        for key, choices in gs.TRAINING_CHOICES.items():
+            v = getattr(self, key, None)
+            if v is not None and v not in choices:
+                raise ValueError(f"{key} must be one of: {', '.join(choices)}")
         return self
 
 
@@ -112,7 +117,11 @@ def _response(settings: dict[str, Any]) -> dict:
     return {
         "settings": settings,
         "builtin": gs.builtin_defaults(),
+        "choices": {k: list(v) for k, v in gs.TRAINING_CHOICES.items()},
         "path": str(gs.settings_path()),
+        # Set when the file exists but can't be parsed: its values are being
+        # ignored, and the next save moves it aside to <name>.bad.
+        "file_problem": gs.file_problem(),
     }
 
 

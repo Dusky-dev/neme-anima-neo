@@ -42,7 +42,33 @@ PATH_KEYS: tuple[str, ...] = ("diffusion_pipe_dir", "dit_path", "vae_path", "llm
 
 # Training fields that must never become a global default: they identify one
 # character's LoRA, not a preference. Paths live at the top level instead.
-TRAINING_DENY: frozenset[str] = frozenset({"trigger_token", *PATH_KEYS})
+# ``preset`` is only a label for the bundle of values the Training tab last
+# applied; seeding the label without the values would mislabel new projects.
+TRAINING_DENY: frozenset[str] = frozenset({"trigger_token", "preset", *PATH_KEYS})
+
+# Free-text fields that only take a known set of values. The backend
+# doesn't validate these at run time (a typo just silently changes
+# behaviour), so a global default — copied into every new project — must
+# be one of them.
+TRAINING_CHOICES: dict[str, tuple[str, ...]] = {
+    "caption_mode": ("tags", "nl", "mixed"),
+    "transformer_dtype": ("bfloat16",),  # fp8 is refused by validate_for_run
+    "optimizer_type": ("adamw_optimi", "AdamW8bitKahan"),
+    "activation_checkpointing_mode": ("default", "unsloth"),
+    "sample_sampler": (
+        "euler", "euler_ancestral", "heun", "dpm_2", "dpm_2_ancestral", "lms",
+        "dpmpp_2s_ancestral", "dpmpp_2m", "ddim", "uni_pc", "res_multistep",
+    ),
+    "sample_scheduler": (
+        "simple", "normal", "karras", "exponential", "sgm_uniform", "beta",
+        "ddim_uniform",
+    ),
+}
+
+
+def training_value_ok(key: str, value: Any) -> bool:
+    choices = TRAINING_CHOICES.get(key)
+    return choices is None or value in choices
 
 # The thresholds a global default may set — exactly what the per-project
 # Settings page exposes (frontend/src/lib/thresholdSections.ts), so nothing
@@ -164,7 +190,10 @@ def sanitize(raw: dict | None) -> dict[str, Any]:
     tr = raw.get("training")
     if isinstance(tr, dict):
         for k, v in tr.items():
-            if k in builtin["training"] and _same_kind(builtin["training"][k], v):
+            if (
+                k in builtin["training"] and _same_kind(builtin["training"][k], v)
+                and training_value_ok(k, v)
+            ):
                 out["training"][k] = _coerce(builtin["training"][k], v)
 
     th = raw.get("thresholds")
@@ -200,15 +229,41 @@ def sanitize(raw: dict | None) -> dict[str, Any]:
 # ------------------------------------------------------------- file access
 
 
-def _read_raw() -> dict:
+def _parse_file() -> tuple[dict, str | None]:
+    """``(data, problem)``. ``problem`` is set when the file exists but can't
+    be used — the data is then ``{}`` so nothing downstream breaks."""
     path = settings_path()
     if not path.is_file():
-        return {}
+        return {}, None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
-        return {}
-    return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
+        return {}, f"{path.name} is not valid JSON ({e}); its values are ignored"
+    if not isinstance(data, dict):
+        return {}, f"{path.name} is not a JSON object; its values are ignored"
+    return data, None
+
+
+def _read_raw() -> dict:
+    return _parse_file()[0]
+
+
+def file_problem() -> str | None:
+    """Why the defaults file is being ignored, if it is."""
+    return _parse_file()[1]
+
+
+def _read_raw_for_write() -> tuple[dict, Path | None]:
+    """Read before a write. A file that exists but doesn't parse is moved
+    aside to ``<name>.bad`` first, so a hand edit with a typo is never
+    silently overwritten. Returns the data and the backup path, if any."""
+    data, problem = _parse_file()
+    if problem is None:
+        return data, None
+    path = settings_path()
+    backup = path.with_name(path.name + ".bad")
+    path.replace(backup)
+    return {}, backup
 
 
 def load() -> dict[str, Any]:
@@ -231,7 +286,7 @@ def save(settings: dict[str, Any]) -> dict[str, Any]:
         **(settings.get("paths") or {}),
         **{s: settings.get(s) for s in SECTIONS},
     })
-    raw = _read_raw()
+    raw, _ = _read_raw_for_write()
     for key in PATH_KEYS:
         raw.pop(key, None)
     raw.update(clean["paths"])
@@ -247,22 +302,23 @@ def save(settings: dict[str, Any]) -> dict[str, Any]:
 def reset() -> dict[str, Any]:
     """Back to built-in defaults for new projects. The installer's trainer
     paths are kept — they describe the machine, not a preference."""
-    raw = _read_raw()
+    raw, _ = _read_raw_for_write()
     for section in SECTIONS:
         raw.pop(section, None)
     _write_raw(raw)
     return sanitize(raw)
 
 
-def set_paths(paths: dict[str, str]) -> dict[str, Any]:
+def set_paths(paths: dict[str, str]) -> Path | None:
     """Set trainer paths (installer entry point), leaving every other key of
-    the file alone. Empty values are ignored."""
-    raw = _read_raw()
+    the file alone. Empty values are ignored. Returns the path a corrupt
+    previous file was moved to, if that happened."""
+    raw, backup = _read_raw_for_write()
     for key, value in paths.items():
         if key in PATH_KEYS and value:
             raw[key] = str(value)
     _write_raw(raw)
-    return sanitize(raw)
+    return backup
 
 
 # ----------------------------------------------------------- application
@@ -294,10 +350,12 @@ __all__ = [
     "PATH_KEYS",
     "PROJECT_FLAGS",
     "THRESHOLD_FIELDS",
+    "TRAINING_CHOICES",
     "TRAINING_DENY",
     "apply_to_new_project",
     "apply_training",
     "builtin_defaults",
+    "file_problem",
     "load",
     "reset",
     "sanitize",

@@ -503,5 +503,9 @@ export interface GlobalSettingsResponse {
     thresholds: Record<string, Record<string, unknown>>;
     project: Record<string, unknown> & { llm: Record<string, unknown> };
   };
+  /** Allowed values for free-text training fields (rendered as selects). */
+  choices: Record<string, string[]>;
   path: string;
+  /** Set when the file exists but isn't valid JSON (its values are ignored). */
+  file_problem: string | null;
 }

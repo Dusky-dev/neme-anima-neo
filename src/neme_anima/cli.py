@@ -240,6 +240,9 @@ def settings_show() -> None:
     from neme_anima import global_settings
 
     console.print(f"file: {global_settings.settings_path()}")
+    problem = global_settings.file_problem()
+    if problem:
+        console.print(f"[yellow]warning:[/yellow] {problem}")
     print(_json.dumps(global_settings.load(), indent=2))
 
 
@@ -254,10 +257,15 @@ def settings_set_paths(
     default in the file is kept (the installer calls this)."""
     from neme_anima import global_settings
 
-    global_settings.set_paths({
+    backup = global_settings.set_paths({
         "diffusion_pipe_dir": diffusion_pipe_dir, "dit_path": dit_path,
         "vae_path": vae_path, "llm_path": llm_path,
     })
+    if backup is not None:
+        console.print(
+            f"[yellow]warning:[/yellow] the old file wasn't valid JSON — "
+            f"moved it to {backup}",
+        )
     console.print(f"[green]saved[/green] {global_settings.settings_path()}")
 
 
