@@ -58,6 +58,7 @@ async def test_extract_batch_enqueues_one_job(client, app, project):
     assert job.payload["kind"] == "extract_batch"
     assert job.payload["source_indices"] == [1, 0]
     assert job.payload["resume"] is False
+    assert job.payload["consented_wipe"] == {"ep01": 0, "ep02": 0}
 
     # A second batch for the same project is refused while one is queued.
     r2 = await client.post(f"/api/projects/{project.slug}/sources/extract-batch", json={})
@@ -142,6 +143,7 @@ async def test_runner_dispatches_batch_with_cancel_token(project, monkeypatch):
     )
     assert seen["source_indices"] == [1]
     assert seen["resume"] is False
+    assert seen["consented_wipe"] is None
     assert seen["should_stop"]() is False
     cancel.set()
     assert seen["should_stop"]() is True

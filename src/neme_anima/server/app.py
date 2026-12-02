@@ -126,6 +126,7 @@ def _make_pipeline_runner(
                         # safe to poll from the worker thread.
                         should_stop=cancel_token.is_set,
                         release_models=release_models,
+                        consented_wipe=payload.get("consented_wipe"),
                     )
                 elif kind == "rerun":
                     run_rerun(

@@ -463,6 +463,36 @@ def test_resume_keeps_videos_the_user_opted_in_to_wipe(project, file_level, monk
     assert not (project.kept_dir / "ep3__s0_t7_f7.png").exists()  # consented wipe
 
 
+def test_video_gaining_frames_after_click_is_left_out(project, file_level):
+    from neme_anima.output import OutputWriter
+
+    # At click time ep2 had nothing to wipe; by the time the queued batch
+    # runs, a single-video Extract has finished and written frames.
+    consent = {"ep1": 0, "ep2": 0, "ep3": 0}
+    OutputWriter(project=project, video_stem="ep2").write_kept_image(
+        _record("ep2", 9), np.zeros((16, 16, 3), np.uint8),
+    )
+    state = pb.run_extract_batch(project=project, consented_wipe=consent)
+    assert state.complete
+    assert state.videos["ep2"].scan == "failed"
+    assert "left out" in state.videos["ep2"].error
+    assert (project.kept_dir / "ep2__s0_t9_f9.png").exists()
+    assert state.videos["ep1"].identify == "done"
+
+
+def test_consented_wipe_proceeds_on_fresh_start(project, file_level):
+    from neme_anima.output import OutputWriter
+
+    OutputWriter(project=project, video_stem="ep2").write_kept_image(
+        _record("ep2", 9), np.zeros((16, 16, 3), np.uint8),
+    )
+    state = pb.run_extract_batch(
+        project=project, consented_wipe={"ep1": 0, "ep2": 1, "ep3": 0},
+    )
+    assert state.videos["ep2"].identify == "done"
+    assert not (project.kept_dir / "ep2__s0_t9_f9.png").exists()
+
+
 def test_discard_batch_state(project, calls):
     assert pb.discard_batch_state(project) is False
     pb.save_batch_state(project, pb.new_batch_state(project, [0]))

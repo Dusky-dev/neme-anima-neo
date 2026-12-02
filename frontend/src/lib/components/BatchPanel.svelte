@@ -42,6 +42,9 @@
   let jobActive = $derived.by(() => {
     if (!job) return false;
     if (queueItem) return queueItem.status === "pending" || queueItem.status === "running";
+    // Not in the queue: either the first queue.update hasn't landed yet, or
+    // the server restarted and the job is gone. The batch endpoint knows.
+    if (info) return info.active_job_id === job.job_id;
     if (jobError) return false;
     return !job.stages.every((s) => s.status === "done")
       && !job.stages.some((s) => s.status === "failed");
@@ -76,10 +79,11 @@
     }
   }
 
-  // Reload on project switch.
+  // Reload on project switch, and whenever the event socket (re)opens —
+  // after a server restart the saved batch is the only record left.
   $effect(() => {
     void slug;
-    void refresh();
+    if (queueStore.status === "open") void refresh();
   });
 
   // When the batch job reaches a terminal state, refresh the saved batch

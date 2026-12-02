@@ -259,6 +259,7 @@ def run_extract_batch(
     progress: PipelineProgress | None = None,
     should_stop: Callable[[], bool] | None = None,
     release_models: bool = True,
+    consented_wipe: dict[str, int] | None = None,
 ) -> BatchState:
     """Run (or resume) a stage-major batch extraction. Returns the final state.
 
@@ -267,6 +268,14 @@ def run_extract_batch(
     ``source_indices`` is ignored; it is an error if there is nothing to
     resume. ``should_stop`` is polled between videos and phases — when it
     returns True the batch saves its state and returns early (resumable).
+
+    ``consented_wipe`` maps video stem → kept frames the user agreed to have
+    replaced, counted when they clicked (the server takes it in the POST
+    handler, not when the queued job starts). A video whose wipeable count no
+    longer matches — e.g. an individual Extract that was still running when
+    the batch was queued finished and got curated — is left out instead of
+    wiped. ``None`` (CLI) skips the check on a fresh start, like plain
+    ``project extract``.
     """
     progress = progress or NULL_PROGRESS
     stop = should_stop or (lambda: False)
@@ -274,6 +283,7 @@ def run_extract_batch(
         return _run_batch_inner(
             project=project, source_indices=source_indices, resume=resume,
             progress=progress, stop=stop, release_models=release_models,
+            consented_wipe=consented_wipe,
         )
     except Exception as exc:
         progress.stage_fail("setup", f"{type(exc).__name__}: {exc}")
@@ -283,6 +293,7 @@ def run_extract_batch(
 def _run_batch_inner(
     *, project: Project, source_indices: Sequence[int] | None, resume: bool,
     progress: PipelineProgress, stop: Callable[[], bool], release_models: bool,
+    consented_wipe: dict[str, int] | None = None,
 ) -> BatchState:
     from neme_anima.pipeline import (
         _maybe_delete_rejected_for_stem,
@@ -308,7 +319,11 @@ def _run_batch_inner(
         state = new_batch_state(project, indices)
         for idx in indices:
             stem = project.video_stem(idx)
-            state.videos[stem].wipe_at_start = _kept_frames_to_wipe(project, idx, stem)
+            state.videos[stem].wipe_at_start = (
+                int(consented_wipe.get(stem, 0)) if consented_wipe is not None
+                else _kept_frames_to_wipe(project, idx, stem)
+            )
+    check_consent = resume or consented_wipe is not None
     thresholds = _resolve_thresholds(project)
 
     # Resolve stems → current source indices. A source removed since the
@@ -353,11 +368,12 @@ def _run_batch_inner(
         if not any(_refs_by_character(project, idx).values()):
             fail(stem, step, "no character has effective references for this video")
             continue
-        # Resume safety: a video whose identify never started may have been
-        # extracted and curated individually since the batch stopped. The
-        # batch must not wipe that without the per-video opt-in a fresh
-        # batch asks for — leave it out and say why.
-        if resume and step in ("scan", "identify") and not vs.identify_started:
+        # Consent check: a video whose identify never started may have been
+        # extracted and curated on its own since the user agreed to this
+        # batch (after a crash, or by a single-video job that was still
+        # running when the batch was queued). Never wipe more than they
+        # agreed to — leave it out and say why.
+        if check_consent and step in ("scan", "identify") and not vs.identify_started:
             wipeable = _kept_frames_to_wipe(project, idx, stem)
             if wipeable and wipeable != vs.wipe_at_start:
                 fail(

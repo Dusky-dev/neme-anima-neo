@@ -340,12 +340,22 @@ async def extract_batch(
     bad = [i for i in indices if i < 0 or i >= len(project.sources)]
     if bad:
         raise HTTPException(status_code=404, detail=f"unknown source index: {bad}")
+    from neme_anima.pipeline_batch import _kept_frames_to_wipe
+
+    # Snapshot what the user is agreeing to wipe NOW, at click time. The job
+    # may start much later (queued behind other work), and anything that
+    # gains kept frames in between must be left out, not wiped.
+    consented = {
+        project.video_stem(i): _kept_frames_to_wipe(project, i, project.video_stem(i))
+        for i in indices
+    }
     job_id = await request.app.state.queue.submit({
         "kind": "extract_batch",
         "project_folder": str(project.root.resolve()),
         "project_slug": project.slug,
         "source_indices": indices,
         "resume": False,
+        "consented_wipe": consented,
     })
     return {"job_id": job_id}
 
