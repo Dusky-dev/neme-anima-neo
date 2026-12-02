@@ -49,7 +49,7 @@ cd neme-anima
 bash install_and_run.sh
 ```
 
-The script installs `uv` and Node.js if they aren't already on the system, syncs the Python deps, builds the frontend, clones `tdrussell/diffusion-pipe` into `~/diffusion-pipe` and sets up its Python 3.12 venv, downloads the three Anima training weights (~14 GB) from HuggingFace, prefills the four trainer paths in the UI's Settings tab, downloads the danbooru tag list used for tag autocomplete, and starts the server.
+The script installs `uv` and Node.js if they aren't already on the system, syncs the Python deps, builds the frontend, clones `tdrussell/diffusion-pipe` into `diffusion-pipe/` inside the checkout and sets up its Python 3.12 venv, downloads the three Anima training weights (~14 GB) from HuggingFace, prefills the four trainer paths in the UI's Settings tab, downloads the danbooru tag list used for tag autocomplete, and starts the server.
 
 Re-running it is safe (will skip anything already in place). To update an existing one-click install, run `git pull --ff-only` and then run `bash install_and_run.sh` again; the script rebuilds the web UI.
 
@@ -57,9 +57,9 @@ Useful environment overrides:
 
 | Variable | Default | What it does |
 |---|---|---|
-| `DIFFUSION_PIPE_DIR` | `~/diffusion-pipe` | Where to clone diffusion-pipe |
+| `DIFFUSION_PIPE_DIR` | `<repo>/diffusion-pipe` | Where to clone diffusion-pipe |
 | `DIFFUSION_PIPE_PYTHON` | `3.12` | Python interpreter/version for diffusion-pipe's venv |
-| `MODELS_DIR` | `~/.cache/neme-anima/models` | Where to put the downloaded weights |
+| `MODELS_DIR` | `<repo>/models` | Where to put the downloaded weights |
 | `SKIP_MODELS=1` | off | Skip the 14 GB weight download |
 | `SKIP_TAGS=1` | off | Skip the danbooru tag-list download (autocomplete) |
 | `SKIP_LAUNCH=1` | off | Install everything, but don't start the UI at the end |
@@ -74,7 +74,7 @@ uv sync --group gpu
 
 First run downloads ~2.8 GB of weights (anime YOLOv8 person + face, CCIP, isnetis/anime-seg, WD14 with embeddings, CLIP base) to `~/.cache/huggingface/hub/`.
 
-Download the danbooru tag list used by the tag-editor autocomplete (one-time, ~5 MB into `~/.neme-anima/`):
+Download the danbooru tag list used by the tag-editor autocomplete (one-time, ~5 MB into `<repo>/.neme-anima/`):
 
 ```sh
 uv run neme-anima tags fetch
@@ -83,17 +83,17 @@ uv run neme-anima tags fetch
 ## CLI
 
 ```sh
-uv run neme-anima project create ~/neme-projects/megumin --name megumin
-uv run neme-anima project add-ref ~/neme-projects/megumin /path/to/portrait.png
-uv run neme-anima project add-video ~/neme-projects/megumin /path/to/ep01.mkv
-uv run neme-anima project add-video ~/neme-projects/megumin /path/to/ep02.mkv
-uv run neme-anima project extract ~/neme-projects/megumin
+uv run neme-anima project create projects/megumin --name megumin
+uv run neme-anima project add-ref projects/megumin /path/to/portrait.png
+uv run neme-anima project add-video projects/megumin /path/to/ep01.mkv
+uv run neme-anima project add-video projects/megumin /path/to/ep02.mkv
+uv run neme-anima project extract projects/megumin
 ```
 
 Project folder layout:
 
 ```
-~/neme-projects/megumin/
+projects/megumin/
   project.json
   refs/
   output/
@@ -110,14 +110,14 @@ after a crash, Ctrl+C or power cut, `--resume` continues where it stopped.
 Videos whose detection cache is still current skip detection.
 
 ```sh
-uv run neme-anima project extract ~/neme-projects/megumin --batch
-uv run neme-anima project extract ~/neme-projects/megumin --resume
+uv run neme-anima project extract projects/megumin --batch
+uv run neme-anima project extract projects/megumin --resume
 ```
 
 Re-run with new thresholds (skips detection + tracking):
 
 ```sh
-uv run neme-anima project rerun ~/neme-projects/megumin --video ep01
+uv run neme-anima project rerun projects/megumin --video ep01
 ```
 
 ## Web UI
@@ -177,8 +177,8 @@ Two per-character knobs sit alongside the standard rank/alpha/lr settings:
 Training is run through [tdrussell/diffusion-pipe](https://github.com/tdrussell/diffusion-pipe), which has to be set up separately:
 
 ```sh
-git clone https://github.com/tdrussell/diffusion-pipe ~/diffusion-pipe
-cd ~/diffusion-pipe
+git clone https://github.com/tdrussell/diffusion-pipe diffusion-pipe
+cd diffusion-pipe
 uv venv --python 3.12
 uv pip install --python .venv/bin/python -r requirements.txt
 ```
@@ -193,7 +193,7 @@ rank, learning rate, epochs and optimizer. To add it to LoRAs trained before
 this existed:
 
 ```sh
-uv run neme-anima project tag-loras ~/neme-projects/megumin
+uv run neme-anima project tag-loras projects/megumin
 ```
 
 Old runs have no start-time snapshot, so their counts come from the run's
@@ -207,10 +207,32 @@ created from then on: training settings, trainer paths, detection and
 extraction thresholds, workflow toggles and LLM caption settings (not the API
 key). Existing projects keep their own values. A project's **Reset** buttons
 return to these defaults. The defaults live in
-`$NEME_STATE_DIR/training-defaults.json` (default `~/.neme-anima/`), the same
+`$NEME_STATE_DIR/training-defaults.json` (default `<repo>/.neme-anima/`), the same
 file the installer writes the trainer paths into. `neme-anima settings show`
 prints it.
 
 Per-project threshold overrides (frame stride, identification distance, crop padding, etc.).
 
-Project state lives in the project folder. Server-side files live in `~/.neme-anima/` (or `$NEME_STATE_DIR`): `db.sqlite` (project registry) and `training-defaults.json` (global defaults).
+Project state lives in the project folder. Server-side files live in `<repo>/.neme-anima/` (or `$NEME_STATE_DIR`): `db.sqlite` (project registry) and `training-defaults.json` (global defaults).
+
+### Where files go
+
+Everything stays inside the checkout (all four folders are gitignored):
+
+| Folder | What | Override |
+|---|---|---|
+| `.neme-anima/` | project registry, global defaults, tag list | `NEME_STATE_DIR` |
+| `projects/` | default folder for new projects | the folder typed when creating one |
+| `diffusion-pipe/` | the trainer clone and its venv | `DIFFUSION_PIPE_DIR` (installer) |
+| `models/` | the three Anima training weights | `MODELS_DIR` (installer) |
+
+Upgrading from a version that used `~/.neme-anima`, `~/neme-projects`, `~/diffusion-pipe` and `~/.cache/neme-anima/models`: `~/.neme-anima` is moved into the checkout automatically on the next start. The other three keep working where they are; to move them in, stop the UI and run
+
+```sh
+uv run neme-anima migrate-dirs        # shows what would move
+uv run neme-anima migrate-dirs --yes  # moves them and rewrites every path that points at them
+```
+
+It never overwrites an existing folder, and rewrites the project registry, the global defaults, each project's trainer paths, each training run's `run.toml`/`dataset.toml` and dataset links, and the diffusion-pipe venv's scripts.
+
+The detection/tagging models that `imgutils` downloads still go to the shared HuggingFace cache (`~/.cache/huggingface/hub/`); set `HF_HOME` to keep those elsewhere.

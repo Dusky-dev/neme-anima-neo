@@ -13,10 +13,10 @@
 #   3. installs Node.js + npm if missing (apt with sudo, or nvm fallback)
 #   4. installs Python deps with the GPU extras (`uv sync --group gpu`)
 #   5. builds the frontend bundle
-#   6. clones tdrussell/diffusion-pipe into $DIFFUSION_PIPE_DIR (default: ~/diffusion-pipe)
+#   6. clones tdrussell/diffusion-pipe into $DIFFUSION_PIPE_DIR (default: <repo>/diffusion-pipe)
 #   7. creates a venv inside that clone and installs its requirements
 #   8. downloads the three Anima training weight files from HuggingFace
-#   9. writes ~/.neme-anima/training-defaults.json so the UI's Settings tab
+#   9. writes <repo>/.neme-anima/training-defaults.json so the UI's Settings tab
 #      shows the four trainer paths pre-filled for new projects
 #  10. downloads the danbooru tag list used for tag autocomplete
 #  11. launches `uv run neme-anima ui`
@@ -26,8 +26,15 @@
 # The script is idempotent: re-running skips work that's already done.
 #
 # Environment variables you can override:
-#   DIFFUSION_PIPE_DIR  where to clone diffusion-pipe (default: ~/diffusion-pipe)
-#   MODELS_DIR          where to store downloaded weights (default: ~/.cache/neme-anima/models)
+#   DIFFUSION_PIPE_DIR  where to clone diffusion-pipe (default: <repo>/diffusion-pipe)
+#   MODELS_DIR          where to store downloaded weights (default: <repo>/models)
+#   NEME_STATE_DIR      server state: project list, global defaults, tag list
+#                       (default: <repo>/.neme-anima)
+#
+# Everything stays inside the checkout. An older install that used
+# ~/diffusion-pipe and ~/.cache/neme-anima/models is reused where it is (no
+# second clone or 14 GB re-download); `uv run neme-anima migrate-dirs`
+# moves those folders into the checkout and rewrites the paths to them.
 #   SKIP_MODELS=1       skip the ~14 GB weight download (useful for testing)
 #   SKIP_LAUNCH=1       install everything but don't start the UI at the end
 #   SKIP_TAGS=1         skip the danbooru tag-list download (autocomplete)
@@ -60,10 +67,26 @@ if [[ ! -f pyproject.toml ]] || ! grep -q '^name = "neme-anima"' pyproject.toml;
     fail "this script must live at the root of the neme-extractor repo"
 fi
 
-DIFFUSION_PIPE_DIR="${DIFFUSION_PIPE_DIR:-$HOME/diffusion-pipe}"
 DIFFUSION_PIPE_PYTHON="${DIFFUSION_PIPE_PYTHON:-3.12}"
-MODELS_DIR="${MODELS_DIR:-$HOME/.cache/neme-anima/models}"
-DEFAULTS_FILE="${NEME_STATE_DIR:-$HOME/.neme-anima}/training-defaults.json"
+DEFAULTS_FILE="${NEME_STATE_DIR:-$REPO_ROOT/.neme-anima}/training-defaults.json"
+
+# Defaults live inside the checkout, but an install from before that change
+# keeps working from its old home-dir folders until `migrate-dirs` moves them.
+LEGACY_DIRS=()
+if [[ -z "${DIFFUSION_PIPE_DIR:-}" ]]; then
+    DIFFUSION_PIPE_DIR="$REPO_ROOT/diffusion-pipe"
+    if [[ ! -e "$DIFFUSION_PIPE_DIR" && -f "$HOME/diffusion-pipe/train.py" ]]; then
+        DIFFUSION_PIPE_DIR="$HOME/diffusion-pipe"
+        LEGACY_DIRS+=("$DIFFUSION_PIPE_DIR")
+    fi
+fi
+if [[ -z "${MODELS_DIR:-}" ]]; then
+    MODELS_DIR="$REPO_ROOT/models"
+    if [[ ! -e "$MODELS_DIR" && -d "$HOME/.cache/neme-anima/models" ]]; then
+        MODELS_DIR="$HOME/.cache/neme-anima/models"
+        LEGACY_DIRS+=("$MODELS_DIR")
+    fi
+fi
 
 DIT_FILE="$MODELS_DIR/anima-base-v1.0.safetensors"
 VAE_FILE="$MODELS_DIR/qwen_image_vae.safetensors"
@@ -74,6 +97,9 @@ info "repo:           $REPO_ROOT"
 info "diffusion-pipe: $DIFFUSION_PIPE_DIR"
 info "dp python:      $DIFFUSION_PIPE_PYTHON"
 info "models:         $MODELS_DIR"
+for d in ${LEGACY_DIRS[@]+"${LEGACY_DIRS[@]}"}; do
+    warn "using the existing $d (outside the repo) — run 'uv run neme-anima migrate-dirs' to move it in"
+done
 
 # ----- 1. uv ----------------------------------------------------------------
 

@@ -33,7 +33,9 @@ def test_state_dir_honours_env(tmp_path, monkeypatch):
     monkeypatch.setenv("NEME_STATE_DIR", str(tmp_path / "sd"))
     assert gs.settings_path() == tmp_path / "sd" / "training-defaults.json"
     monkeypatch.delenv("NEME_STATE_DIR")
-    assert gs.settings_path() == Path.home() / ".neme-anima" / "training-defaults.json"
+    from neme_anima import locations
+
+    assert gs.settings_path() == locations.repo_root() / ".neme-anima" / "training-defaults.json"
 
 
 def test_sanitize_is_lenient_and_drops_bad_entries():

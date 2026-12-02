@@ -66,11 +66,16 @@ explicit = true
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+# Data folders that live in the checkout (see neme_anima.locations).
+extend-exclude = ["diffusion-pipe", "projects", "models", ".neme-anima"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
 
 [tool.pytest.ini_options]
+# Only our tests: a diffusion-pipe clone inside the checkout has its own.
+testpaths = ["tests"]
+norecursedirs = ["diffusion-pipe", "projects", "models", ".neme-anima", "frontend", ".venv"]
 markers = [
     "gpu: tests that require a CUDA GPU and may download model weights",
 ]

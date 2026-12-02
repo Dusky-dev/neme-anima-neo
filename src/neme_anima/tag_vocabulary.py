@@ -13,7 +13,6 @@ underscores; normalization to the on-disk space form happens client-side.
 from __future__ import annotations
 
 import csv
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -42,15 +41,10 @@ def tag_vocabulary_path(state_dir: Path) -> Path:
 
 def default_tag_vocabulary_path() -> Path:
     """Resolve the tag CSV path the same way the server resolves its state dir:
-    ``$NEME_STATE_DIR`` if set, else ``~/.neme-anima``."""
-    sd = os.environ.get("NEME_STATE_DIR")
-    if sd:
-        base = Path(sd)
-    else:
-        from neme_anima.server.app import default_state_dir
+    see :func:`neme_anima.locations.state_dir`."""
+    from neme_anima.locations import state_dir
 
-        base = default_state_dir()
-    return tag_vocabulary_path(base)
+    return tag_vocabulary_path(state_dir())
 
 
 def _looks_like_tag_csv(path: Path) -> bool:

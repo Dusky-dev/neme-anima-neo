@@ -20,3 +20,9 @@ docs/superpowers/
 docs/anima-lora-training-notes.md
 docs/validate_tag_review.py
 CLAUDE.md
+
+# Default data folders (see src/neme_anima/locations.py)
+/.neme-anima/
+/projects/
+/diffusion-pipe/
+/models/
