@@ -572,3 +572,66 @@ def test_real_batch_two_videos(tmp_path: Path):
     # A second batch reuses both detection caches.
     state2 = pb.run_extract_batch(project=p)
     assert all(v.scan == "skipped" for v in state2.videos.values())
+
+
+# ---------------- cross-video dedup ----------------
+
+
+def _enable_cross_video(project: Project) -> None:
+    project.thresholds_overrides = {"dedup": {"cross_video": True}}
+    project.save()
+
+
+def test_cross_video_pass_runs_once_after_identify(project, calls, monkeypatch):
+    from neme_anima import dedup
+    from neme_anima.dedup import CrossDedupReport
+
+    _enable_cross_video(project)
+    seen = []
+
+    def fake(*, project, cfg, targets, progress, stage, **_kw):
+        assert all(v == {"default"} for v in targets.values())
+        calls.append(("cross", ",".join(sorted(targets))))
+        seen.append(stage)
+        return CrossDedupReport(inspected=6, groups=(), removed=1,
+                                removed_by_stem={"ep2": 1}, threshold=cfg.distance_threshold)
+
+    monkeypatch.setattr(dedup, "dedup_across_videos", fake)
+    progress = _RecordingProgress()
+    state = pb.run_extract_batch(project=project, progress=progress)
+    order = [c for c in calls if c[0] in ("identify", "cross", "release")]
+    assert order[:5] == [
+        ("release", ""), ("identify", "ep1"), ("identify", "ep2"), ("identify", "ep3"),
+        ("cross", "ep1,ep2,ep3"),
+    ]
+    assert seen == ["identify"]
+    assert state.videos["ep2"].kept == 1 and state.videos["ep2"].rejected == 2
+    assert progress.finished["kept"] == 5
+
+
+def test_cross_video_pass_is_off_by_default(project, calls, monkeypatch):
+    from neme_anima import dedup
+
+    monkeypatch.setattr(dedup, "dedup_across_videos",
+                        lambda **kw: pytest.fail("should not run"))
+    pb.run_extract_batch(project=project, progress=_RecordingProgress())
+
+
+def test_stop_before_cross_pass_keeps_it_for_resume(project, calls, monkeypatch):
+    from neme_anima import dedup
+    from neme_anima.dedup import CrossDedupReport
+
+    _enable_cross_video(project)
+    ran = []
+    monkeypatch.setattr(dedup, "dedup_across_videos", lambda **kw: ran.append(1) or (
+        CrossDedupReport(0, (), 0, {}, 0.02)))
+    stop_after = {"n": 0}
+
+    def should_stop():
+        # Let the three identify steps finish, then ask to stop.
+        return sum(1 for c in calls if c[0] == "identify") == 3 and stop_after.update(n=1) is None
+
+    pb.run_extract_batch(project=project, progress=_RecordingProgress(), should_stop=should_stop)
+    assert ran == [] and pb.load_batch_state(project).phase == "identify"
+    pb.run_extract_batch(project=project, progress=_RecordingProgress(), resume=True)
+    assert ran == [1] and pb.load_batch_state(project).phase == "done"

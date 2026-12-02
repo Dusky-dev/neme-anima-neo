@@ -84,7 +84,7 @@ THRESHOLD_FIELDS: dict[str, tuple[str, ...]] = {
     "frame_select": ("candidate_cap", "dedup_min_frame_gap", "top_k_short", "top_k_long"),
     "crop": ("longest_side", "pad_ratio"),
     "tag": ("general_threshold", "character_threshold", "exclude_tags"),
-    "dedup": ("distance_threshold", "lookback_frames", "move_to_rejected"),
+    "dedup": ("distance_threshold", "lookback_frames", "move_to_rejected", "cross_video"),
 }
 
 PROJECT_FLAGS: tuple[str, ...] = ("pause_before_tag", "auto_delete_rejected", "tag_autocomplete")

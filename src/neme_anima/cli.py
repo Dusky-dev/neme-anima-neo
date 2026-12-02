@@ -166,6 +166,40 @@ def project_rerun(
     run_rerun(project=p, video_stem=video)
 
 
+@project_app.command("dedup-videos")
+def project_dedup_videos(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    apply: bool = typer.Option(
+        False, "--apply", help="Remove the duplicates listed by the last scan."),
+) -> None:
+    """Find the same shot kept from different videos (OP/ED, recaps).
+
+    Without --apply: scan every video's kept frames and save a preview
+    (nothing moves). With --apply: remove exactly what that preview lists.
+    """
+    from neme_anima import dedup
+    from neme_anima.pipeline import _resolve_thresholds
+
+    p = Project.load(project_dir)
+    cfg = _resolve_thresholds(p).dedup
+    if apply:
+        try:
+            r = dedup.apply_preview(p, cfg=cfg)
+        except FileNotFoundError:
+            console.print("no scan to apply — run without --apply first")
+            raise typer.Exit(code=1) from None
+        console.print(f"removed {r['removed']} duplicate(s); "
+                      f"{r['skipped_groups']} group(s) skipped (kept frame gone)")
+        return
+    preview = dedup.run_dedup_all_scan(project=p, cfg=cfg)
+    for g in preview["groups"]:
+        console.print(f"keep [green]{g['keeper']}[/green]  remove {', '.join(g['drops'])}")
+    console.print(
+        f"{preview['drop_count']} duplicate(s) in {len(preview['groups'])} group(s) "
+        f"among {preview['inspected']} kept frames — re-run with --apply to remove them",
+    )
+
+
 @project_app.command("tag-loras")
 def project_tag_loras(
     project_dir: Path = typer.Argument(..., exists=True, file_okay=False),

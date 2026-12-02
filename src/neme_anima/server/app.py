@@ -60,13 +60,16 @@ def _make_pipeline_runner(
         from neme_anima.pipeline_progress import EXTRACT_STAGES, RERUN_STAGES
         from neme_anima.server.job_progress import BroadcasterProgress
 
-        kind = payload["kind"]  # "extract" | "rerun" | "extract_batch"
+        kind = payload["kind"]  # "extract" | "rerun" | "extract_batch" | "dedup_all"
         project_folder = Path(payload["project_folder"])
         project = Project.load(project_folder)
         source_idx: int | None = None
         if kind == "extract_batch":
             from neme_anima.pipeline_batch import BATCH_STAGES
             stages = BATCH_STAGES
+        elif kind == "dedup_all":
+            from neme_anima.dedup import DEDUP_ALL_STAGES
+            stages = DEDUP_ALL_STAGES
         elif kind == "rerun":
             stages = RERUN_STAGES
         else:
@@ -129,6 +132,15 @@ def _make_pipeline_runner(
                         should_stop=cancel_token.is_set,
                         release_models=release_models,
                         consented_wipe=payload.get("consented_wipe"),
+                    )
+                elif kind == "dedup_all":
+                    from neme_anima.dedup import run_dedup_all_scan
+                    from neme_anima.pipeline import _resolve_thresholds
+                    run_dedup_all_scan(
+                        project=project,
+                        cfg=_resolve_thresholds(project).dedup,
+                        progress=progress,
+                        release_models=release_models,
                     )
                 elif kind == "rerun":
                     run_rerun(

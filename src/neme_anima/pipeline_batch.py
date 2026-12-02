@@ -474,6 +474,30 @@ def _run_batch_inner(
                 save_batch_state(project, state)
                 progress.stage_advance("identify")
             ok = [s for s in state.stems if state.videos[s].identify == "done"]
+            if ok and thresholds.dedup.cross_video:
+                # One pass over every video this batch produced; other
+                # videos' frames are protected. Idempotent, and the phase only
+                # advances after it, so a stop or crash here reruns it on resume.
+                if stopped():
+                    return state
+                from neme_anima.dedup import dedup_across_videos
+                from neme_anima.pipeline import _refs_by_character
+
+                # Per video, only the characters its scoped wipe regenerated.
+                targets = {
+                    s: {slug for slug, refs in
+                        _refs_by_character(project, stem_to_idx[s]).items() if refs}
+                    for s in ok if s in stem_to_idx
+                }
+                cross = dedup_across_videos(
+                    project=project, cfg=thresholds.dedup, targets=targets,
+                    progress=progress, stage="identify",
+                )
+                for stem, n in cross.removed_by_stem.items():
+                    vs = state.videos[stem]
+                    vs.kept = (vs.kept or 0) - n
+                    vs.rejected = (vs.rejected or 0) + n
+                save_batch_state(project, state)
             total_kept = sum(state.videos[s].kept or 0 for s in ok)
             progress.stage_done(
                 "identify",
@@ -640,8 +664,11 @@ def _identify_one(
         refs_by_slug=refs_by_slug, thresholds=thresholds,
         writer=writer, progress=progress,
     )
+    # cross_video=False: the batch runs one cross-video pass over all its
+    # videos once every one of them is identified (see phase 2).
     report = dedup_kept_for_video(
         project=project, video_stem=stem, cfg=thresholds.dedup, progress=progress,
+        cross_video=False,
     )
     return kept - report.removed, rejected + report.removed
 

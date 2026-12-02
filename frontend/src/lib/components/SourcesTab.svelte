@@ -4,6 +4,7 @@
   import { toasts } from "$lib/stores/toasts.svelte";
   import { viewStore } from "$lib/stores/view.svelte";
   import BatchPanel from "./BatchPanel.svelte";
+  import CrossDedupPanel from "./CrossDedupPanel.svelte";
   import CharacterStrip from "./CharacterStrip.svelte";
   import VideoRow from "./VideoRow.svelte";
 
@@ -217,6 +218,7 @@
       <p class="text-slate-500 text-sm py-8 text-center">No videos yet. Pick a folder above.</p>
     {:else}
       <BatchPanel />
+      <CrossDedupPanel />
       {#each projectsStore.active.sources as s, i (s.path)}
         <VideoRow source={s} sourceIdx={i} />
       {/each}

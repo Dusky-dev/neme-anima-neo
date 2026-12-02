@@ -24,12 +24,17 @@ const BATCH_STAGE_KEYS: Array<[string, string]> = [
   ["tag", "Tagging (all videos)"],
 ];
 
-type JobKind = "extract" | "rerun" | "extract_batch";
+const DEDUP_ALL_STAGE_KEYS: Array<[string, string]> = [
+  ["dedup_all", "Duplicates across videos"],
+];
+
+type JobKind = "extract" | "rerun" | "extract_batch" | "dedup_all";
 
 function pendingStages(kind: JobKind): PipelineStage[] {
   const defs =
     kind === "rerun" ? RERUN_STAGE_KEYS
     : kind === "extract_batch" ? BATCH_STAGE_KEYS
+    : kind === "dedup_all" ? DEDUP_ALL_STAGE_KEYS
     : EXTRACT_STAGE_KEYS;
   return defs.map(([key, label]) => ({
     key, label, status: "pending", current: 0, total: 0, pct: 0, message: "",
@@ -83,10 +88,10 @@ class JobsStore {
   }
 
   /** Most recent batch job for a project (batch jobs have no source_idx). */
-  latestBatch(slug: string): JobStages | null {
+  latestBatch(slug: string, kind: JobKind = "extract_batch"): JobStages | null {
     let best: JobStages | null = null;
     for (const job of Object.values(this.byJobId)) {
-      if (job.project !== slug || job.kind !== "extract_batch") continue;
+      if (job.project !== slug || job.kind !== kind) continue;
       if (!best || job.updated_at > best.updated_at) best = job;
     }
     return best;

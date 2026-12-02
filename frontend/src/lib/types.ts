@@ -418,6 +418,30 @@ export interface BatchInfo {
   resumable: boolean;
 }
 
+export interface CrossDedupGroup {
+  character: string;
+  keeper: string;
+  max_distance: number;
+  drops: Array<{ name: string; distance: number }>;
+}
+
+export interface CrossDedupInfo {
+  preview: {
+    created_at: string;
+    threshold: number;
+    inspected: number;
+    drop_count: number;
+    largest_group: number;
+    groups: CrossDedupGroup[];
+  } | null;
+  still_kept: number;
+  /** Of those, how many have a hand-made crop — deleted, not moved. */
+  crops_lost: number;
+  /** Where removed frames go — decides how the confirmation is worded. */
+  removal: "rejected" | "rejected_auto_delete" | "deleted";
+  active_job_id: string | null;
+}
+
 export interface WipePreview {
   video_stem: string;
   active_slugs: string[];

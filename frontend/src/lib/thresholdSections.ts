@@ -72,5 +72,7 @@ export const THRESHOLD_SECTIONS: ThresholdSection[] = [
         help: "Maximum frame_idx delta between two crops for them to be duplicate-eligible. Restricts dedup to a sliding temporal window so visually similar but temporally distant shots stay distinct. Default 1000 ≈ 40 seconds at 24 fps. 0 = compare across the whole video (legacy)." },
       { name: "move_to_rejected", type: "boolean", placeholder: "true",
         help: "When on, duplicates move to rejected/ so you can recover them. Off = duplicates are deleted outright." },
+      { name: "cross_video", type: "boolean", placeholder: "false",
+        help: "Also compare a video's kept crops with every OTHER video's (no time window), so a shot repeated across episodes — OP/ED, recaps, reused animation — is kept once. Only the video just processed loses frames; other videos' frames always win. Off by default: without a window, distinct but very similar shots can collapse too. Sources → \"Duplicates across videos\" runs it over all videos with a preview." },
     ]},
 ];

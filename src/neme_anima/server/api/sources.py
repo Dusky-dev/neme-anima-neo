@@ -747,3 +747,103 @@ async def put_segments(
     }
 
 
+
+
+# ---------------------------------------------------------------------------
+# Duplicates across videos (manual scan → preview → apply)
+# ---------------------------------------------------------------------------
+
+
+def _active_project_jobs(request: Request, project: Project, kinds: set[str] | None = None) -> list:
+    folder = str(project.root.resolve())
+    return [
+        j for j in request.app.state.queue.snapshot()
+        if j.payload.get("project_folder") == folder
+        and j.status.value in ("pending", "running")
+        and (kinds is None or j.payload.get("kind") in kinds)
+    ]
+
+
+@router.get("/{slug}/dedup-across-videos")
+async def get_cross_dedup(
+    request: Request,
+    project: Project = Depends(deps.get_project),  # noqa: B008
+) -> dict:
+    """The last scan's preview (``None`` if there is none) and the id of a
+    queued/running scan.
+
+    ``still_kept`` is what Apply would remove now (frames unchanged since the
+    scan). ``removal`` says where removed frames go, so the UI can word the
+    confirmation truthfully: ``"rejected"`` (recoverable), ``"rejected_auto
+    _delete"`` (rejected/, but the project deletes rejected frames when their
+    video is next processed) or ``"deleted"``.
+    """
+    from neme_anima.dedup import has_crop, load_preview, preview_actionable
+    from neme_anima.server.api.projects import _resolve_current_thresholds
+
+    preview = load_preview(project)
+    names = preview_actionable(project, preview)[0] if preview is not None else []
+    # Removing a frame deletes its hand-made crop (crops aren't moved to
+    # rejected/), so the confirmation has to say how many that is.
+    crops_lost = sum(1 for n in names if has_crop(project.kept_dir / n))
+    active = _active_project_jobs(request, project, {"dedup_all"})
+    if not _resolve_current_thresholds(project).dedup.move_to_rejected:
+        removal = "deleted"
+    elif getattr(project, "auto_delete_rejected", False):
+        removal = "rejected_auto_delete"
+    else:
+        removal = "rejected"
+    return {
+        "preview": preview,
+        "still_kept": len(names),
+        "crops_lost": crops_lost,
+        "removal": removal,
+        "active_job_id": active[0].job_id if active else None,
+    }
+
+
+@router.post("/{slug}/dedup-across-videos/scan", status_code=202)
+async def scan_cross_dedup(
+    request: Request,
+    project: Project = Depends(deps.get_project),  # noqa: B008
+) -> dict:
+    """Queue a scan of every video's kept frames. Moves nothing."""
+    if _active_project_jobs(request, project, {"dedup_all"}):
+        raise HTTPException(status_code=409, detail="a duplicate scan is already queued or running")
+    job_id = await request.app.state.queue.submit({
+        "kind": "dedup_all",
+        "project_folder": str(project.root.resolve()),
+        "project_slug": project.slug,
+    })
+    return {"job_id": job_id}
+
+
+@router.post("/{slug}/dedup-across-videos/apply")
+async def apply_cross_dedup(
+    request: Request,
+    project: Project = Depends(deps.get_project),  # noqa: B008
+) -> dict:
+    """Move the previewed duplicates to rejected/ (or delete them, per the
+    dedup settings). Refused while any pipeline job for this project is
+    queued or running — it could be writing the same frames."""
+    from neme_anima.dedup import apply_preview
+    from neme_anima.server.api.projects import _resolve_current_thresholds
+
+    if _active_project_jobs(request, project):
+        raise HTTPException(
+            status_code=409, detail="wait for this project's queued jobs to finish",
+        )
+    try:
+        return apply_preview(project, cfg=_resolve_current_thresholds(project).dedup)
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+
+
+@router.delete("/{slug}/dedup-across-videos", status_code=204)
+async def discard_cross_dedup(
+    project: Project = Depends(deps.get_project),  # noqa: B008
+) -> Response:
+    from neme_anima.dedup import discard_preview
+
+    discard_preview(project)
+    return Response(status_code=204)
