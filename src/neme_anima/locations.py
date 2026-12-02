@@ -19,12 +19,15 @@ A non-editable install has no checkout, and falls back to the old home
 locations (``~/.neme-anima``, ``~/neme-projects``, ``~/diffusion-pipe``,
 ``~/.cache/neme-anima/models``).
 
-The state dir is the one location that moves by itself: when the checkout's
-``.neme-anima`` doesn't exist yet and ``~/.neme-anima`` does, the old folder is
-moved into the checkout the first time it's needed, so the project list
-survives the switch. If that move fails, the old folder keeps being used.
-The big folders (projects, diffusion-pipe, weights) are only moved by
-``neme-anima migrate-dirs``, which also rewrites the paths that point at them.
+An older ``~/.neme-anima`` (from upstream neme-anima, or from this fork before
+the move into the checkout) is never moved or written: the upstream app may
+still be using it. The first time the checkout's state dir is created, the
+old folder's global defaults and tag list are copied in
+(:func:`state_dir`), and the server imports the old project list read-only
+every time it lists projects (:mod:`neme_anima.server.registry`), so projects
+made in either app show up in this one. The big folders (projects,
+diffusion-pipe, weights) are only moved by ``neme-anima migrate-dirs``, which
+also rewrites the paths that point at them.
 """
 
 from __future__ import annotations
@@ -95,9 +98,17 @@ def models_dir() -> Path:
     return Path(env).expanduser() if env else _under_repo("models", legacy_models_dir())
 
 
+# Files copied from an old state dir into a new checkout one. The project
+# registry (db.sqlite) is not: its rows are imported on every listing instead.
+SEEDED_STATE_FILES = ("training-defaults.json", "danbooru-tags.csv")
+
+
 def state_dir() -> Path:
-    """``$NEME_STATE_DIR``, else ``<repo>/.neme-anima`` (adopting a legacy
-    ``~/.neme-anima`` once), else ``~/.neme-anima``."""
+    """``$NEME_STATE_DIR``, else ``<repo>/.neme-anima``, else ``~/.neme-anima``.
+
+    Creating ``<repo>/.neme-anima`` copies the global defaults and tag list
+    from an existing ``~/.neme-anima``, which itself is left untouched.
+    """
     env = os.environ.get("NEME_STATE_DIR")
     if env:
         return Path(env).expanduser()
@@ -106,19 +117,20 @@ def state_dir() -> Path:
     if root is None:
         return legacy
     target = root / STATE_DIR_NAME
-    if target.exists():
-        return target
-    if legacy.is_dir():
-        try:
-            move_dir(legacy, target)
-        except OSError as e:
-            logger.warning(
-                "could not move %s to %s (%s); still using the old folder",
-                legacy, target, e,
-            )
-            return legacy
-        logger.warning("moved %s to %s", legacy, target)
+    if not target.exists() and legacy.is_dir():
+        _seed_state_dir(legacy, target)
     return target
+
+
+def _seed_state_dir(legacy: Path, target: Path) -> None:
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        for name in SEEDED_STATE_FILES:
+            src = legacy / name
+            if src.is_file() and not (target / name).exists():
+                shutil.copy2(src, target / name)
+    except OSError as e:
+        logger.warning("could not copy settings from %s to %s (%s)", legacy, target, e)
 
 
 def move_dir(src: Path, dest: Path) -> None:

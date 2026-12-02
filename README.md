@@ -250,13 +250,13 @@ Everything stays inside the checkout (all four folders are gitignored — so `gi
 | `diffusion-pipe/` | the trainer clone and its venv | `DIFFUSION_PIPE_DIR` (installer) |
 | `models/` | the three Anima training weights | `MODELS_DIR` (installer) |
 
-Upgrading from a version that used `~/.neme-anima`, `~/neme-projects`, `~/diffusion-pipe` and `~/.cache/neme-anima/models`: `~/.neme-anima` is moved into the checkout automatically on the next start (a second checkout of neme-anima then starts with an empty project list; register the projects there again or point `NEME_STATE_DIR` at this one's `.neme-anima`). The other three keep working where they are; to move them in, stop the UI and run
+**Running next to upstream neme-anima (or upgrading from a version that used `~/.neme-anima`, `~/neme-projects`, `~/diffusion-pipe` and `~/.cache/neme-anima/models`):** `~/.neme-anima` is never moved or changed, so the other app keeps working. This checkout copies its global defaults and tag list once, and every time it lists projects it imports the ones it hasn't seen yet from `~/.neme-anima`'s project list and from `~/neme-projects/` and `<repo>/projects/` — so a project made in either app shows up here (both apps can open the same project folder, just not at the same time). A project you remove here isn't imported again. The other three folders keep working where they are; to move them in, stop the UI and run
 
 ```sh
 uv run neme-anima migrate-dirs        # shows what would move
 uv run neme-anima migrate-dirs --yes  # moves them and rewrites every path that points at them
 ```
 
-It never overwrites an existing folder, leaves a folder that is a symlink (e.g. to another disk) where it is, and rewrites the project registry, the global defaults, each project's trainer paths, each training run's `run.toml`/`dataset.toml` and dataset links, and the diffusion-pipe venv's scripts.
+**Don't run it while you still use upstream neme-anima** (it warns when `~/.neme-anima` exists): that app's own settings keep the old paths, so it would show moved projects as missing and its training wouldn't find diffusion-pipe or the weights. It never overwrites an existing folder, leaves a folder that is a symlink (e.g. to another disk) where it is, and rewrites the project registry, the global defaults, each project's trainer paths, each training run's `run.toml`/`dataset.toml` and dataset links, and the diffusion-pipe venv's scripts.
 
 The detection/tagging models that `imgutils` downloads still go to the shared HuggingFace cache (`~/.cache/huggingface/hub/`); set `HF_HOME` to keep those elsewhere.

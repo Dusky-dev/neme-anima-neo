@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import shutil
 from dataclasses import asdict
 from pathlib import Path
@@ -13,6 +14,8 @@ from neme_anima.config import Thresholds
 from neme_anima.extraction_cache import cache_state_for_source
 from neme_anima.server.api import deps
 from neme_anima.storage.project import Project
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -153,7 +156,17 @@ def _count_rejected(project: Project) -> int:
 
 @router.get("")
 async def list_projects(request: Request) -> list[dict]:
-    rows = request.app.state.registry.list()
+    registry = request.app.state.registry
+    # Projects made in upstream neme-anima (or in this fork before its state
+    # moved into the checkout) are listed in ~/.neme-anima, and live in the
+    # default project folders: pick up ones not seen before.
+    from neme_anima import locations
+    try:
+        registry.import_from(locations.legacy_state_dir() / "db.sqlite")
+        registry.import_folders([locations.legacy_projects_dir(), locations.projects_dir()])
+    except Exception:  # noqa: BLE001 — never let the import break the list
+        logger.exception("importing projects failed")
+    rows = registry.list()
     out: list[dict] = []
     for r in rows:
         try:
@@ -167,7 +180,7 @@ async def list_projects(request: Request) -> list[dict]:
                 "ref_count": len(project.refs),
                 "last_opened_at": r.last_opened_at,
             })
-        except FileNotFoundError:
+        except Exception:  # noqa: BLE001 — one unreadable project mustn't hide the rest
             out.append({
                 "slug": r.slug, "name": r.name, "folder": r.folder,
                 "missing": True, "source_count": 0, "ref_count": 0,

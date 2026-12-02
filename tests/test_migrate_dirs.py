@@ -59,11 +59,10 @@ def legacy(monkeypatch):
 
 
 def test_plan_reports_each_folder(legacy):
-    repo, _home = legacy
+    repo, home = legacy
     moves = {m.label: m for m in plan_moves()}
-    # The state dir was adopted by resolving it.
-    assert moves["server state"].action == "moved"
-    assert (repo / ".neme-anima" / "db.sqlite").is_file()
+    assert set(moves) == {"projects", "diffusion-pipe", "training weights"}
+    assert (home / ".neme-anima" / "db.sqlite").is_file()  # never moved
     assert {moves[k].action for k in ("projects", "diffusion-pipe", "training weights")} == {"move"}
     assert moves["projects"].dest == repo / "projects"
 
@@ -81,6 +80,9 @@ def test_migration_moves_and_rewrites_everything(legacy):
 
     defaults = json.loads((repo / ".neme-anima" / "training-defaults.json").read_text())
     assert defaults == {"diffusion_pipe_dir": str(dp), "dit_path": str(models / "dit.safetensors")}
+    # The upstream app's own state is left exactly as it was.
+    old_defaults = json.loads((home / ".neme-anima" / "training-defaults.json").read_text())
+    assert old_defaults["diffusion_pipe_dir"] == str(home / "diffusion-pipe")
 
     with sqlite3.connect(repo / ".neme-anima" / "db.sqlite") as conn:
         (folder,) = conn.execute("SELECT folder FROM projects").fetchone()
@@ -144,3 +146,22 @@ def test_symlinked_legacy_folder_is_left_alone(legacy, tmp_path):
     assert moves["training weights"].action == "symlink"
     run_migration(list(moves.values()))
     assert link.is_symlink() and (elsewhere / "w.safetensors").exists()
+
+
+def test_warns_while_upstream_still_uses_the_home_folders(legacy):
+    _repo, home = legacy
+    from neme_anima.migrate_dirs import upstream_still_installed
+    assert upstream_still_installed() == home / ".neme-anima"
+    shutil.rmtree(home / ".neme-anima")
+    assert upstream_still_installed() is None
+
+
+def test_migration_keeps_projects_only_found_on_disk(legacy):
+    """A project no registry lists (its list was moved away by an older
+    version) is still found in ~/neme-projects and follows the move."""
+    repo, home = legacy
+    (home / ".neme-anima" / "db.sqlite").unlink()
+    run_migration(plan_moves())
+    with sqlite3.connect(repo / ".neme-anima" / "db.sqlite") as conn:
+        rows = conn.execute("SELECT slug, folder FROM projects").fetchall()
+    assert rows == [("megumin", str((repo / "projects" / "megumin").resolve()))]

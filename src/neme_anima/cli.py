@@ -328,7 +328,7 @@ def migrate_dirs(
     ~/.cache/neme-anima/models into this checkout, and rewrite the paths
     that point at them. Stop the UI server (and any training) first."""
     from neme_anima import locations
-    from neme_anima.migrate_dirs import plan_moves, run_migration
+    from neme_anima.migrate_dirs import plan_moves, run_migration, upstream_still_installed
 
     if locations.repo_root() is None:
         console.print("not running from a source checkout — nothing to migrate")
@@ -346,6 +346,15 @@ def migrate_dirs(
     if not todo:
         console.print("nothing to move")
         return
+    upstream = upstream_still_installed()
+    if upstream:
+        console.print(
+            f"\n[yellow]warning:[/yellow] {upstream} exists, so upstream neme-anima (or "
+            "another checkout) still uses these folders. Its own settings keep pointing at "
+            "the old places: after the move it shows those projects as missing and its "
+            "training can't find diffusion-pipe or the weights. Don't run this while you "
+            "still use that app."
+        )
     if not yes:
         console.print("\nre-run with [bold]--yes[/bold] to move these (stop the UI server first)")
         return

@@ -1,4 +1,4 @@
-"""Default folders live in the checkout; an old ~/.neme-anima is adopted."""
+"""Default folders live in the checkout; an old ~/.neme-anima is copied from, never moved."""
 
 from __future__ import annotations
 
@@ -53,35 +53,44 @@ def test_installed_package_falls_back_to_home(fake, monkeypatch):
     assert locations.models_dir() == home / ".cache" / "neme-anima" / "models"
 
 
-def test_legacy_state_dir_is_moved_into_the_checkout_once(fake):
+def test_legacy_state_dir_seeds_the_checkout_and_is_left_alone(fake):
     repo, home = fake
-    (home / ".neme-anima").mkdir()
-    (home / ".neme-anima" / "db.sqlite").write_bytes(b"registry")
+    legacy = home / ".neme-anima"
+    legacy.mkdir()
+    (legacy / "db.sqlite").write_bytes(b"registry")
+    (legacy / "training-defaults.json").write_text("{}")
+    (legacy / "danbooru-tags.csv").write_text("tag,0,1\n")
     assert locations.state_dir() == repo / ".neme-anima"
-    assert (repo / ".neme-anima" / "db.sqlite").read_bytes() == b"registry"
-    assert not (home / ".neme-anima").exists()
-    # A second call doesn't touch anything.
-    assert locations.state_dir() == repo / ".neme-anima"
+    # Settings and tag list are copied; the registry is imported per listing.
+    assert (repo / ".neme-anima" / "training-defaults.json").read_text() == "{}"
+    assert (repo / ".neme-anima" / "danbooru-tags.csv").exists()
+    assert not (repo / ".neme-anima" / "db.sqlite").exists()
+    # The upstream app's folder is untouched.
+    assert sorted(p.name for p in legacy.iterdir()) == [
+        "danbooru-tags.csv", "db.sqlite", "training-defaults.json"]
 
 
-def test_existing_checkout_state_dir_wins_over_legacy(fake):
+def test_existing_checkout_state_dir_is_not_reseeded(fake):
     repo, home = fake
     (repo / ".neme-anima").mkdir()
     (home / ".neme-anima").mkdir()
+    (home / ".neme-anima" / "training-defaults.json").write_text("{}")
     assert locations.state_dir() == repo / ".neme-anima"
-    assert (home / ".neme-anima").exists()  # left alone
+    assert not (repo / ".neme-anima" / "training-defaults.json").exists()
+    assert (home / ".neme-anima").exists()
 
 
-def test_failed_move_keeps_using_the_old_folder(fake, monkeypatch):
+def test_failed_seed_still_uses_the_checkout(fake, monkeypatch):
     repo, home = fake
     (home / ".neme-anima").mkdir()
+    (home / ".neme-anima" / "training-defaults.json").write_text("{}")
 
-    def boom(_src, _dest):
+    def boom(*_a, **_k):
         raise PermissionError("nope")
 
-    monkeypatch.setattr(locations, "move_dir", boom)
-    assert locations.state_dir() == home / ".neme-anima"
-    assert not (repo / ".neme-anima").exists()
+    monkeypatch.setattr(locations.shutil, "copy2", boom)
+    assert locations.state_dir() == repo / ".neme-anima"
+    assert (home / ".neme-anima" / "training-defaults.json").exists()
 
 
 def test_move_dir_across_filesystems_copies_then_removes(tmp_path, monkeypatch):
