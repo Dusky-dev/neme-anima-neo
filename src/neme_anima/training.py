@@ -15,6 +15,7 @@ strings than rebuilt through ``tomli_w``.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -1276,6 +1277,16 @@ def build_safetensors_provenance_metadata(
         out["neme_anima_run_toml_sha256"] = _file_sha256(run_toml) or ""
     if dataset_toml is not None:
         out["neme_anima_dataset_toml_sha256"] = _file_sha256(dataset_toml) or ""
+    # kohya-ss ``ss_*`` keys (tag frequency etc.) so LoRA browsers can read
+    # them. A failure here must never block tagging or an export.
+    try:
+        from neme_anima.kohya_metadata import build_kohya_metadata
+
+        out.update(build_kohya_metadata(
+            run_dir, checkpoint_dir, kept_dir=project.kept_dir,
+        ))
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).exception("kohya metadata failed for %s", checkpoint_dir)
     return out
 
 

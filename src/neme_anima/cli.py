@@ -173,10 +173,14 @@ def project_tag_loras(
         None, "--run", help="Training run name to tag; default = all runs.",
     ),
 ) -> None:
-    """Embed neme-anima provenance metadata into saved LoRA safetensors."""
+    """Embed neme-anima provenance + kohya ``ss_*`` metadata (tag frequency,
+    dataset dirs, hyperparameters) into saved LoRA safetensors. Safe to
+    re-run; this is also the backfill for LoRAs trained before the kohya
+    keys existed."""
     import json as _json
 
     from neme_anima import training as training_lib
+    from neme_anima.kohya_metadata import tag_frequency_for_run
 
     p = Project.load(project_dir)
     if run_name is not None:
@@ -196,11 +200,24 @@ def project_tag_loras(
     except training_lib.SafetensorsMetadataError as e:
         console.print(f"[red]error:[/red] {e}")
         raise typer.Exit(code=2) from e
+    sources = {
+        d.name: tag_frequency_for_run(d, kept_dir=p.kept_dir)[1] for d in run_dirs
+    }
+    no_tags = sorted(name for name, src in sources.items() if src is None)
+    for name in no_tags:
+        # stderr: stdout carries the JSON report.
+        typer.echo(
+            f"warning: run {name}: no captions found — its LoRAs got "
+            "provenance metadata but no ss_tag_frequency",
+            err=True,
+        )
     print(_json.dumps({
         "project": p.slug,
         "runs_checked": [d.name for d in run_dirs],
         "tagged_count": len(tagged),
         "tagged_files": tagged,
+        "tag_frequency_source": sources,
+        "runs_without_tags": no_tags,
     }, indent=2))
 
 

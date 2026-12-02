@@ -261,6 +261,14 @@ class TrainingManager:
                 dataset_toml_path=dataset_toml,
                 resume_from_checkpoint=resume_from_checkpoint,
             ))
+            # Freeze the tag counts the trainer is about to see; they become
+            # the LoRAs' ss_tag_frequency even if captions are edited later.
+            try:
+                from neme_anima.kohya_metadata import snapshot_tag_frequency
+
+                snapshot_tag_frequency(run_dir)
+            except Exception:  # noqa: BLE001
+                logger.exception("training: tag-frequency snapshot failed")
 
             # Build argv. Run with cwd=diffusion-pipe-dir so train.py imports
             # its sibling modules correctly.

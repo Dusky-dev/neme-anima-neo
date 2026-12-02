@@ -168,3 +168,22 @@ async def test_second_stop_force_kills(project: Project):
     await mgr.stop(project)  # force
     st = await _wait_idle(mgr, project, timeout=12.0)
     assert st["status"] == "stopped"
+
+
+async def test_start_snapshots_tag_frequency(project: Project):
+    import json
+
+    from PIL import Image
+
+    Image.new("RGB", (8, 8)).save(project.kept_dir / "ep1__a.png")
+    (project.kept_dir / "ep1__a.txt").write_text("1girl, Solo\nA description.")
+    mgr = TrainingManager(broadcaster=Broadcaster())
+    await mgr.start(project)
+    await _wait_training(mgr, project)
+    run_dir = Path(_state(mgr, project)["run_dir"])
+    snap = json.loads((run_dir / "tag_frequency.json").read_text())
+    assert snap["dirs"] == {
+        "dataset": {"n_repeats": 1, "img_count": 1, "tags": {"1girl": 1, "solo": 1}},
+    }
+    await mgr.stop(project)
+    await _wait_idle(mgr, project)
