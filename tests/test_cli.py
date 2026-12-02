@@ -144,3 +144,33 @@ def test_character_copy_cli_dry_run(tmp_path):
     payload = json.loads(res.stdout)
     assert payload["dry_run"] is True
     assert Project.load(dst).character_by_slug("sora") is None
+
+
+def test_project_extract_batch_and_resume(tmp_path: Path, monkeypatch):
+    from neme_anima import pipeline_batch
+
+    p = Project.create(tmp_path / "proj", name="proj")
+    for name in ("a", "b"):
+        v = tmp_path / f"{name}.mp4"
+        v.write_bytes(b"")
+        p.add_source(v)
+
+    calls: list[dict] = []
+
+    def fake_batch(**kwargs):
+        calls.append(kwargs)
+        st = pipeline_batch.new_batch_state(kwargs["project"], [0, 1])
+        st.phase = "done"
+        return st
+
+    monkeypatch.setattr(pipeline_batch, "run_extract_batch", fake_batch)
+    r = runner.invoke(app, ["project", "extract", str(p.root), "--batch"])
+    assert r.exit_code == 0, r.output
+    assert calls[-1]["source_indices"] == [0, 1]
+
+    r = runner.invoke(app, ["project", "extract", str(p.root), "--resume"])
+    assert r.exit_code == 0, r.output
+    assert calls[-1]["resume"] is True
+
+    r = runner.invoke(app, ["project", "extract", str(p.root), "--resume", "-v", "a"])
+    assert r.exit_code == 1

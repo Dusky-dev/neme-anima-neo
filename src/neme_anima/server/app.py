@@ -58,10 +58,17 @@ def _make_pipeline_runner(
         from neme_anima.pipeline_progress import EXTRACT_STAGES, RERUN_STAGES
         from neme_anima.server.job_progress import BroadcasterProgress
 
-        kind = payload["kind"]  # "extract" | "rerun"
+        kind = payload["kind"]  # "extract" | "rerun" | "extract_batch"
         project_folder = Path(payload["project_folder"])
         project = Project.load(project_folder)
         source_idx: int | None = None
+        if kind == "extract_batch":
+            from neme_anima.pipeline_batch import BATCH_STAGES
+            stages = BATCH_STAGES
+        elif kind == "rerun":
+            stages = RERUN_STAGES
+        else:
+            stages = EXTRACT_STAGES
         if kind == "extract":
             source_idx = int(payload["source_idx"])
         elif kind == "rerun":
@@ -86,7 +93,7 @@ def _make_pipeline_runner(
             project_slug=project.slug,
             source_idx=source_idx,
             kind=kind,
-            stages=EXTRACT_STAGES if kind == "extract" else RERUN_STAGES,
+            stages=stages,
         )
         progress.publish_initial()
         active_progresses[job_id] = progress
@@ -106,6 +113,20 @@ def _make_pipeline_runner(
                         source_idx=int(payload["source_idx"]),
                         progress=progress,
                         release_models=release_models,
+                    )
+                elif kind == "extract_batch":
+                    from neme_anima.pipeline_batch import run_extract_batch
+                    indices = payload.get("source_indices")
+                    run_extract_batch(
+                        project=project,
+                        source_indices=None if indices is None else [int(i) for i in indices],
+                        resume=bool(payload.get("resume", False)),
+                        progress=progress,
+                        # asyncio.Event.is_set() is a plain attribute read —
+                        # safe to poll from the worker thread.
+                        should_stop=cancel_token.is_set,
+                        release_models=release_models,
+                        consented_wipe=payload.get("consented_wipe"),
                     )
                 elif kind == "rerun":
                     run_rerun(

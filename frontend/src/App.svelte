@@ -81,7 +81,12 @@
         jobsStore.ingest(ev);
         trainingStore.ingest(ev);
       },
-      onStatus: (s) => queueStore.setStatus(s),
+      onStatus: (s) => {
+        // After a reconnect (e.g. the server restarted) the in-memory queue
+        // may have been lost — re-read it instead of trusting stale items.
+        if (s === "open" && queueStore.status === "reconnecting") void queueStore.refresh();
+        queueStore.setStatus(s);
+      },
     });
     window.addEventListener("keydown", onKey);
   });

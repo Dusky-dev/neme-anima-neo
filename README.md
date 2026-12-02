@@ -103,6 +103,17 @@ Project folder layout:
     cache/<stem>/     scenes.parquet, tracklets.parquet
 ```
 
+Batch mode runs each stage across every video before moving to the next
+(detect all → identify + dedup all → tag all), so only one model is on the GPU
+at a time. Progress is saved per video and stage in `output/batch_state.json`;
+after a crash, Ctrl+C or power cut, `--resume` continues where it stopped.
+Videos whose detection cache is still current skip detection.
+
+```sh
+uv run neme-anima project extract ~/neme-projects/megumin --batch
+uv run neme-anima project extract ~/neme-projects/megumin --resume
+```
+
 Re-run with new thresholds (skips detection + tracking):
 
 ```sh
@@ -130,6 +141,12 @@ Binds to `127.0.0.1:<random-port>` and opens the SPA. Tabs: Sources, Frames, Tra
 ### Sources
 
 Add MKV/MP4 videos and reference images.
+
+**Process all** runs the batch mode above over every video with active refs.
+Videos that already have kept frames are listed first and left out unless you
+tick them (processing replaces their frames). With "pause before tagging" on,
+the batch pauses once, after every video is identified. If the server stops
+mid-batch, a **Resume batch** button appears.
 
 ![Sources tab](docs/neme-anima_extract.png)
 
