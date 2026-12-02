@@ -328,7 +328,7 @@ def migrate_dirs(
     ~/.cache/neme-anima/models into this checkout, and rewrite the paths
     that point at them. Stop the UI server (and any training) first."""
     from neme_anima import locations
-    from neme_anima.migrate_dirs import plan_moves, run_migration
+    from neme_anima.migrate_dirs import plan_moves, run_migration, upstream_projects_affected
 
     if locations.repo_root() is None:
         console.print("not running from a source checkout — nothing to migrate")
@@ -346,6 +346,14 @@ def migrate_dirs(
     if not todo:
         console.print("nothing to move")
         return
+    affected = upstream_projects_affected(moves)
+    if affected:
+        console.print(
+            f"\n[yellow]warning:[/yellow] {len(affected)} project(s) in "
+            f"{locations.legacy_state_dir()} (upstream neme-anima's list) live in a folder "
+            "that would move; the upstream app would show them as missing. Skip this "
+            "if you still use it."
+        )
     if not yes:
         console.print("\nre-run with [bold]--yes[/bold] to move these (stop the UI server first)")
         return

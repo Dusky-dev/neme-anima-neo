@@ -153,7 +153,12 @@ def _count_rejected(project: Project) -> int:
 
 @router.get("")
 async def list_projects(request: Request) -> list[dict]:
-    rows = request.app.state.registry.list()
+    registry = request.app.state.registry
+    # Projects made in upstream neme-anima (or in this fork before its state
+    # moved into the checkout) are listed in ~/.neme-anima: pick up new ones.
+    from neme_anima.locations import legacy_state_dir
+    registry.import_from(legacy_state_dir() / "db.sqlite")
+    rows = registry.list()
     out: list[dict] = []
     for r in rows:
         try:
@@ -167,7 +172,7 @@ async def list_projects(request: Request) -> list[dict]:
                 "ref_count": len(project.refs),
                 "last_opened_at": r.last_opened_at,
             })
-        except FileNotFoundError:
+        except Exception:  # noqa: BLE001 — one unreadable project mustn't hide the rest
             out.append({
                 "slug": r.slug, "name": r.name, "folder": r.folder,
                 "missing": True, "source_count": 0, "ref_count": 0,

@@ -31,7 +31,9 @@
 #   NEME_STATE_DIR      server state: project list, global defaults, tag list
 #                       (default: <repo>/.neme-anima)
 #
-# Everything stays inside the checkout. An older install that used
+# Everything stays inside the checkout. ~/.neme-anima (upstream neme-anima's
+# state) is never moved: its settings are copied once and its projects are
+# listed here too. An older install that used
 # ~/diffusion-pipe and ~/.cache/neme-anima/models is reused where it is (no
 # second clone or 14 GB re-download); `uv run neme-anima migrate-dirs`
 # moves those folders into the checkout and rewrites the paths to them.

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 from neme_anima.storage.project import Project
+
+logger = logging.getLogger(__name__)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects (
@@ -18,6 +21,11 @@ CREATE TABLE IF NOT EXISTS projects (
     last_opened_at  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS projects_last_opened ON projects(last_opened_at DESC);
+-- Folders already looked at by import_from(), so a project removed here
+-- isn't imported again from the other registry.
+CREATE TABLE IF NOT EXISTS imported_folders (
+    folder          TEXT PRIMARY KEY
+);
 """
 
 
@@ -93,3 +101,56 @@ class ProjectRegistry:
                 "UPDATE projects SET last_opened_at = ? WHERE slug = ?",
                 (datetime.now(UTC).isoformat(), slug),
             )
+
+    def import_from(self, other_db: Path) -> int:
+        """Add the projects listed in another registry that this one lacks.
+
+        Used for ``~/.neme-anima/db.sqlite``, the registry of upstream
+        neme-anima (and of this fork before its state moved into the
+        checkout): the other app may still be running, so that file is only
+        ever opened read-only. Each folder is considered once; a project
+        removed from this registry afterwards stays removed. A slug already
+        used here is never overwritten, and a folder without a
+        ``project.json`` is skipped (and retried next time). Returns the
+        number of projects added.
+        """
+        other_db = Path(other_db)
+        try:
+            if not other_db.is_file() or other_db.resolve() == self.db_path.resolve():
+                return 0
+            src = sqlite3.connect(f"{other_db.resolve().as_uri()}?mode=ro", uri=True)
+            try:
+                rows = src.execute(
+                    "SELECT slug, name, folder, created_at, last_opened_at FROM projects"
+                ).fetchall()
+            finally:
+                src.close()
+        except (OSError, sqlite3.Error) as e:
+            logger.warning("could not read projects from %s: %s", other_db, e)
+            return 0
+
+        added = 0
+        with self._connect() as conn:
+            seen = {r[0] for r in conn.execute("SELECT folder FROM imported_folders")}
+            for slug, name, folder, created_at, last_opened_at in rows:
+                if folder in seen:
+                    continue
+                if not (Path(folder) / "project.json").is_file():
+                    continue
+                conn.execute(
+                    "INSERT OR IGNORE INTO imported_folders (folder) VALUES (?)", (folder,),
+                )
+                seen.add(folder)
+                known = conn.execute(
+                    "SELECT 1 FROM projects WHERE slug = ? OR folder = ?",
+                    (slug, str(Path(folder).resolve())),
+                ).fetchone()
+                if known:
+                    continue
+                conn.execute(
+                    "INSERT INTO projects (slug, name, folder, created_at, last_opened_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (slug, name, folder, created_at, last_opened_at),
+                )
+                added += 1
+        return added

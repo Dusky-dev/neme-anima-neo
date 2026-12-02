@@ -17,9 +17,11 @@ existing, non-empty destination) and then rewrites every reference it knows:
   ``activate`` hold the venv's absolute path, so ``deepspeed`` would stop
   starting after a move).
 
-The state dir (``~/.neme-anima``) is moved automatically by
-:func:`neme_anima.locations.state_dir`; :func:`plan_moves` triggers that and
-reports it.
+The old state dir (``~/.neme-anima``) is never moved: upstream neme-anima
+keeps using it, and this checkout imports its project list read-only. If it
+still lists projects under ``~/neme-projects``, moving that folder makes them
+show as missing in the upstream app; :func:`upstream_projects_affected`
+counts them so the CLI can warn first.
 """
 
 from __future__ import annotations
@@ -68,19 +70,10 @@ def _same(a: Path, b: Path) -> bool:
 
 
 def plan_moves() -> list[DirMove]:
-    """What :func:`run_migration` would do. Resolving the state dir here
-    moves ``~/.neme-anima`` if that hasn't happened yet (it's small and is
-    moved automatically on any start anyway)."""
+    """What :func:`run_migration` would do."""
     if locations.repo_root() is None:
         return []
-    legacy_state = locations.legacy_state_dir()
-    had_legacy_state = legacy_state.exists()
-    state = locations.state_dir()
-    if not legacy_state.exists():
-        state_action = "moved" if had_legacy_state else "missing"
-    else:
-        state_action = "same" if _same(legacy_state, state) else "blocked"
-    out = [DirMove("server state", legacy_state, state, state_action)]
+    out = []
     for label, src, dest in (
         ("projects", locations.legacy_projects_dir(), locations.projects_dir()),
         ("diffusion-pipe", locations.legacy_diffusion_pipe_dir(), locations.diffusion_pipe_dir()),
@@ -100,6 +93,24 @@ def plan_moves() -> list[DirMove]:
             action = "move"
         out.append(DirMove(label, src, dest, action))
     return out
+
+
+def upstream_projects_affected(moves: list[DirMove]) -> list[str]:
+    """Folders listed in ``~/.neme-anima``'s registry (the upstream app's)
+    that a planned move would take away from under it."""
+    db = locations.legacy_state_dir() / "db.sqlite"
+    if not db.is_file() or _same(db.parent, locations.state_dir()):
+        return []
+    moving = [m.src for m in moves if m.action == "move"]
+    try:
+        conn = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            folders = [r[0] for r in conn.execute("SELECT folder FROM projects")]
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return []
+    return [f for f in folders if any(_is_within(Path(f), src) for src in moving)]
 
 
 # ------------------------------------------------------------------ rewriting
@@ -212,6 +223,14 @@ def run_migration(
     moves: list[DirMove], *, log: Callable[[str], None] = lambda _m: None,
 ) -> MigrationReport:
     report = MigrationReport(moves=moves)
+    # Know every upstream project first, so the ones in a moved folder are
+    # rewritten to their new place below instead of being lost.
+    from neme_anima.server.registry import ProjectRegistry
+    try:
+        ProjectRegistry(locations.state_dir() / "db.sqlite").import_from(
+            locations.legacy_state_dir() / "db.sqlite")
+    except Exception as e:  # noqa: BLE001
+        report.errors.append(f"could not import the old project list: {e}")
     mapping: dict[Path, Path] = {}
     for m in moves:
         if m.action != "move":
@@ -273,4 +292,7 @@ def _is_within(p: Path, root: Path) -> bool:
     return True
 
 
-__all__ = ["DirMove", "MigrationReport", "build_rewriter", "plan_moves", "run_migration"]
+__all__ = [
+    "DirMove", "MigrationReport", "build_rewriter", "plan_moves", "run_migration",
+    "upstream_projects_affected",
+]
