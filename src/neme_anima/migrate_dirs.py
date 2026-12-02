@@ -95,22 +95,14 @@ def plan_moves() -> list[DirMove]:
     return out
 
 
-def upstream_projects_affected(moves: list[DirMove]) -> list[str]:
-    """Folders listed in ``~/.neme-anima``'s registry (the upstream app's)
-    that a planned move would take away from under it."""
-    db = locations.legacy_state_dir() / "db.sqlite"
-    if not db.is_file() or _same(db.parent, locations.state_dir()):
-        return []
-    moving = [m.src for m in moves if m.action == "move"]
-    try:
-        conn = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)
-        try:
-            folders = [r[0] for r in conn.execute("SELECT folder FROM projects")]
-        finally:
-            conn.close()
-    except sqlite3.Error:
-        return []
-    return [f for f in folders if any(_is_within(Path(f), src) for src in moving)]
+def upstream_still_installed() -> Path | None:
+    """``~/.neme-anima`` when it exists and isn't this checkout's state dir:
+    upstream neme-anima (or an older checkout) still uses the home folders,
+    and its own files keep pointing at them after a move."""
+    legacy = locations.legacy_state_dir()
+    if legacy.is_dir() and not _same(legacy, locations.state_dir()):
+        return legacy
+    return None
 
 
 # ------------------------------------------------------------------ rewriting
@@ -227,8 +219,9 @@ def run_migration(
     # rewritten to their new place below instead of being lost.
     from neme_anima.server.registry import ProjectRegistry
     try:
-        ProjectRegistry(locations.state_dir() / "db.sqlite").import_from(
-            locations.legacy_state_dir() / "db.sqlite")
+        registry = ProjectRegistry(locations.state_dir() / "db.sqlite")
+        registry.import_from(locations.legacy_state_dir() / "db.sqlite")
+        registry.import_folders([locations.legacy_projects_dir()])
     except Exception as e:  # noqa: BLE001
         report.errors.append(f"could not import the old project list: {e}")
     mapping: dict[Path, Path] = {}
@@ -294,5 +287,5 @@ def _is_within(p: Path, root: Path) -> bool:
 
 __all__ = [
     "DirMove", "MigrationReport", "build_rewriter", "plan_moves", "run_migration",
-    "upstream_projects_affected",
+    "upstream_still_installed",
 ]

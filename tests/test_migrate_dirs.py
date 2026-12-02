@@ -148,8 +148,20 @@ def test_symlinked_legacy_folder_is_left_alone(legacy, tmp_path):
     assert link.is_symlink() and (elsewhere / "w.safetensors").exists()
 
 
-def test_upstream_projects_in_a_moving_folder_are_reported(legacy):
+def test_warns_while_upstream_still_uses_the_home_folders(legacy):
     _repo, home = legacy
-    from neme_anima.migrate_dirs import upstream_projects_affected
-    affected = upstream_projects_affected(plan_moves())
-    assert affected == [str((home / "neme-projects" / "megumin").resolve())]
+    from neme_anima.migrate_dirs import upstream_still_installed
+    assert upstream_still_installed() == home / ".neme-anima"
+    shutil.rmtree(home / ".neme-anima")
+    assert upstream_still_installed() is None
+
+
+def test_migration_keeps_projects_only_found_on_disk(legacy):
+    """A project no registry lists (its list was moved away by an older
+    version) is still found in ~/neme-projects and follows the move."""
+    repo, home = legacy
+    (home / ".neme-anima" / "db.sqlite").unlink()
+    run_migration(plan_moves())
+    with sqlite3.connect(repo / ".neme-anima" / "db.sqlite") as conn:
+        rows = conn.execute("SELECT slug, folder FROM projects").fetchall()
+    assert rows == [("megumin", str((repo / "projects" / "megumin").resolve()))]
