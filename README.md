@@ -185,6 +185,21 @@ uv pip install --python .venv/bin/python -r requirements.txt
 
 Then in the Settings tab, point `diffusion_pipe_dir` at that clone and set the Anima DiT, Qwen VAE, and Qwen 3 0.6B text encoder paths (separate download on Huggingface).
 
+**LoRA metadata.** When a run finishes, and on export, each LoRA `.safetensors`
+gets kohya-ss style `ss_*` metadata that LoRA browsers read. This includes
+`ss_tag_frequency` (tag counts of the captions the run trained on, recorded
+when the run starts), `ss_dataset_dirs`, `ss_num_train_images`, and the run's
+rank, learning rate, epochs and optimizer. To add it to LoRAs trained before
+this existed:
+
+```sh
+uv run neme-anima project tag-loras ~/neme-projects/megumin
+```
+
+Old runs have no start-time snapshot, so their counts come from the run's
+staged dataset, or failing that the project's kept frames, as they are now.
+`neme_anima_tag_frequency_source` in the metadata says which was used.
+
 ### Settings
 
 **Global defaults** (Settings → Global defaults) are copied into every project
