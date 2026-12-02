@@ -4,7 +4,7 @@ import type {
   ProjectListEntry, ProjectView, QueueItem, Segment,
   TagReview, TagReviewItem, TrainingConfig, TrainingConfigResponse,
   TrainingStatus, TrainingRun, TrainingCheckpoint, TrainingDatasetPreview,
-  TrainingPathCheck, TrainingLogResponse, TrainingSamplesResponse, TrainingTomlPreview, WipePreview, BatchInfo,
+  TrainingPathCheck, TrainingLogResponse, TrainingSamplesResponse, TrainingTomlPreview, WipePreview, BatchInfo, GlobalSettings, GlobalSettingsResponse,
 } from "./types";
 
 /** Server-side sentinel for the Frames-tab "unsorted" filter. Mirrors the
@@ -641,3 +641,16 @@ export const getTrainingTomlPreview = (slug: string) =>
   request<TrainingTomlPreview>(
     `/api/projects/${encodeURIComponent(slug)}/training/run-toml-preview`,
   );
+
+// ---- global defaults ----
+
+export const getGlobalSettings = () =>
+  request<GlobalSettingsResponse>("/api/settings/global");
+
+export const putGlobalSettings = (settings: GlobalSettings) =>
+  request<GlobalSettingsResponse>("/api/settings/global", {
+    method: "PUT", body: JSON.stringify(settings),
+  });
+
+export const resetGlobalSettings = () =>
+  request<GlobalSettingsResponse>("/api/settings/global", { method: "DELETE" });

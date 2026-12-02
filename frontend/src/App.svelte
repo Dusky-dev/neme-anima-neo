@@ -23,6 +23,7 @@
   import ShortcutHelpModal from "$lib/components/ShortcutHelpModal.svelte";
   import SourcesTab from "$lib/components/SourcesTab.svelte";
   import SettingsTab from "$lib/components/SettingsTab.svelte";
+  import GlobalSettingsPanel from "$lib/components/GlobalSettingsPanel.svelte";
   import TrainingTab from "$lib/components/TrainingTab.svelte";
 
   let conn: Connection | null = null;
@@ -203,10 +204,21 @@
       {:else if viewStore.tab === "settings"}
         <SettingsTab />
       {/if}
+    {:else if viewStore.tab === "settings"}
+      <!-- First run: global defaults can be set before any project exists,
+           so the very first project is created with them. -->
+      <div class="mt-4 max-w-3xl mx-auto">
+        <GlobalSettingsPanel />
+      </div>
     {:else}
       <div class="flex flex-col items-center justify-center py-32 text-slate-400">
         <p class="text-lg mb-2">No project selected.</p>
         <p class="text-sm">Click "+" in the top bar to create one.</p>
+        <button
+          type="button"
+          onclick={() => (viewStore.tab = "settings")}
+          class="mt-4 text-xs text-slate-500 hover:text-slate-300 underline"
+        >Set global defaults for new projects first</button>
       </div>
     {/if}
   </main>

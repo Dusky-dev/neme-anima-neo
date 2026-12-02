@@ -266,7 +266,9 @@ class TrainingConfig:
         # those defaults flow into newly-created projects without having
         # to teach the UI a separate "global settings" page. Paths that
         # the user has explicitly filled in are never overridden.
-        defaults_path = Path.home() / ".neme-anima" / "training-defaults.json"
+        from neme_anima.global_settings import settings_path
+
+        defaults_path = settings_path()  # honours $NEME_STATE_DIR
         if not defaults_path.is_file():
             return
         try:
@@ -358,6 +360,11 @@ class Project:
             created_at=now,
             characters=[Character(slug=DEFAULT_CHARACTER_SLUG, name=name)],
         )
+        # Seed from the global defaults (copied, so editing them later never
+        # changes this project).
+        from neme_anima.global_settings import apply_to_new_project
+
+        apply_to_new_project(project)
         # Folder skeleton.
         (root / "refs" / ".thumbnails").mkdir(parents=True)
         (root / "output" / "kept").mkdir(parents=True)
@@ -394,6 +401,7 @@ class Project:
                 model=str(llm_raw.get("model") or ""),
                 prompt=str(llm_raw.get("prompt") or ""),
                 api_key=str(llm_raw.get("api_key") or ""),
+                disable_thinking=bool(llm_raw.get("disable_thinking", False)),
             ),
         )
 

@@ -3,6 +3,8 @@
   import * as api from "$lib/api";
   import { projectsStore } from "$lib/stores/projects.svelte";
   import TagBlacklistInput from "$lib/components/TagBlacklistInput.svelte";
+  import GlobalSettingsPanel from "$lib/components/GlobalSettingsPanel.svelte";
+  import { THRESHOLD_SECTIONS } from "$lib/thresholdSections";
 
   // Mirror of llm.DEFAULT_PROMPT in the backend. Kept here so the textarea
   // can pre-fill with the actual prompt instead of an empty placeholder —
@@ -15,78 +17,7 @@
     "and any distinctive details. Be concise, factual, and avoid speculating " +
     "about names, intent, or off-camera context.";
 
-  // The threshold sections we expose. Pulled from src/neme_anima/config.py.
-  const SECTIONS: {
-    key: string;
-    label: string;
-    fields: {
-      name: string;
-      type: "number" | "boolean";
-      placeholder: string;
-      help: string;
-    }[];
-  }[] = [
-    { key: "scene", label: "Scene detection", fields: [
-        { name: "threshold", type: "number", placeholder: "27.0",
-          help: "PySceneDetect content threshold. Higher = fewer scene cuts (only big visual changes split). Default 27." },
-        { name: "min_scene_len_frames", type: "number", placeholder: "8",
-          help: "Minimum scene length in frames. Shorter scenes are merged into the previous one." },
-      ]},
-    { key: "detect", label: "Detection", fields: [
-        { name: "person_score_min", type: "number", placeholder: "0.35",
-          help: "Minimum YOLO confidence (0–1) to keep a person detection. Higher = fewer false positives but more missed people." },
-        { name: "frame_stride", type: "number", placeholder: "4",
-          help: "Run detection every Nth frame. 4 at 24 fps = 6 effective fps. Higher = faster but coarser." },
-        { name: "detect_faces", type: "boolean", placeholder: "false",
-          help: "Also run face detection. Adds ~45% to detect time and isn't used by the current matcher; leave off unless you're experimenting." },
-      ]},
-    { key: "track", label: "Tracking", fields: [
-        { name: "track_thresh", type: "number", placeholder: "0.25",
-          help: "ByteTrack detection threshold for starting new tracks. Higher = fewer, more confident tracks." },
-        { name: "match_thresh", type: "number", placeholder: "0.8",
-          help: "IoU threshold for associating detections with existing tracks. Higher = stricter matching, more track breaks." },
-        { name: "min_tracklet_len", type: "number", placeholder: "3",
-          help: "Discard tracklets shorter than this many frames. Filters out flickers and one-off detections." },
-      ]},
-    { key: "identify", label: "Identification", fields: [
-        { name: "body_max_distance_strict", type: "number", placeholder: "0.15",
-          help: "CCIP body-embedding distance below this counts as a high-confidence match to a reference. Lower = stricter." },
-        { name: "body_max_distance_loose", type: "number", placeholder: "0.20",
-          help: "Looser CCIP distance for medium-confidence matches. Should be ≥ strict." },
-        { name: "sample_frames_per_tracklet", type: "number", placeholder: "5",
-          help: "Frames sampled per tracklet to compute its averaged body embedding. More = stabler match, slower." },
-      ]},
-    { key: "frame_select", label: "Frame selection", fields: [
-        { name: "candidate_cap", type: "number", placeholder: "20",
-          help: "For long tracklets, score this many evenly-spaced frames as candidates. Caps the per-tracklet cost." },
-        { name: "dedup_min_frame_gap", type: "number", placeholder: "4",
-          help: "Picked frames must be at least this many frames apart, so kept frames don't all land on the same instant." },
-        { name: "top_k_short", type: "number", placeholder: "1",
-          help: "How many frames to keep from a short tracklet (≈ ≤1s of footage)." },
-        { name: "top_k_long", type: "number", placeholder: "3",
-          help: "How many frames to keep from a long tracklet (≥ 5s of footage)." },
-      ]},
-    { key: "crop", label: "Crop", fields: [
-        { name: "longest_side", type: "number", placeholder: "1024",
-          help: "Resize each saved crop so its longest edge is this many pixels. Aspect ratio is preserved." },
-        { name: "pad_ratio", type: "number", placeholder: "0.10",
-          help: "Extra padding around the person bbox, as a fraction of bbox size. 0.10 = 10% margin on each side." },
-      ]},
-    { key: "tag", label: "Tagging", fields: [
-        { name: "general_threshold", type: "number", placeholder: "0.35",
-          help: "WD14 confidence cutoff for general tags. Lower = more tags (noisier); higher = fewer (cleaner)." },
-        { name: "character_threshold", type: "number", placeholder: "0.85",
-          help: "WD14 confidence cutoff for character tags. Kept high to avoid false character matches." },
-      ]},
-    { key: "dedup", label: "Dedup (kept crops)", fields: [
-        { name: "distance_threshold", type: "number", placeholder: "0.02",
-          help: "CCIP distance below which two crops are considered duplicates. Always-on dedup runs between identify and tag — this knob just tunes how aggressive it is. Default 0.02 only collapses near-pixel-identical crops; well below the 0.15 same-character threshold so different poses survive." },
-        { name: "lookback_frames", type: "number", placeholder: "1000",
-          help: "Maximum frame_idx delta between two crops for them to be duplicate-eligible. Restricts dedup to a sliding temporal window so visually similar but temporally distant shots stay distinct. Default 1000 ≈ 40 seconds at 24 fps. 0 = compare across the whole video (legacy)." },
-        { name: "move_to_rejected", type: "boolean", placeholder: "true",
-          help: "When on, duplicates move to rejected/ so you can recover them. Off = duplicates are deleted outright." },
-      ]},
-  ];
+  const SECTIONS = THRESHOLD_SECTIONS;
 
   let overrides = $state<Record<string, Record<string, unknown>>>(
     projectsStore.active?.thresholds_overrides ?? {},
@@ -318,19 +249,50 @@
     }
   }
 
+  // "Reset" means back to the user's global defaults (Settings → Global
+  // defaults), falling back to built-in where none is set — so one click
+  // never silently drops the defaults the project was created with.
+  let globalThresholds = $state<Record<string, Record<string, unknown>>>({});
+  onMount(async () => {
+    try {
+      globalThresholds = (await api.getGlobalSettings()).settings.thresholds;
+    } catch {
+      globalThresholds = {};
+    }
+  });
+
   function resetSection(section: string) {
-    if (overrides[section]) {
+    const g = globalThresholds[section];
+    if (g) overrides = { ...overrides, [section]: structuredClone($state.snapshot(g)) };
+    else if (overrides[section]) {
       delete overrides[section];
       overrides = { ...overrides };
     }
   }
 
   function resetAll() {
-    overrides = {};
+    overrides = structuredClone($state.snapshot(globalThresholds));
   }
+
+  let view = $state<"project" | "global">("project");
 </script>
 
 <div class="mt-4 max-w-3xl mx-auto">
+  <div class="flex gap-1 mb-4 text-xs" role="tablist">
+    <button
+      type="button" role="tab" aria-selected={view === "project"}
+      onclick={() => (view = "project")}
+      class="px-3 py-1 rounded {view === 'project' ? 'bg-ink-800 text-slate-100' : 'text-slate-500 hover:text-slate-300'}"
+    >This project</button>
+    <button
+      type="button" role="tab" aria-selected={view === "global"}
+      onclick={() => (view = "global")}
+      class="px-3 py-1 rounded {view === 'global' ? 'bg-ink-800 text-slate-100' : 'text-slate-500 hover:text-slate-300'}"
+    >Global defaults</button>
+  </div>
+  {#if view === "global"}
+    <GlobalSettingsPanel onsaved={(t) => (globalThresholds = t)} />
+  {:else}
   <div class="flex items-center justify-between mb-4">
     <div class="flex items-baseline gap-2">
       <h2 class="text-base font-semibold text-slate-200">Per-project settings</h2>
@@ -342,7 +304,7 @@
       {#if savedAt}
         <span class="text-xs text-emerald-400">saved</span>
       {/if}
-      <button type="button" onclick={resetAll} class="text-xs text-slate-500 hover:text-slate-300">Reset thresholds</button>
+      <button type="button" onclick={resetAll} title="Back to your global defaults (built-in where none is set)" class="text-xs text-slate-500 hover:text-slate-300">Reset thresholds</button>
       <button
         type="button"
         onclick={save}
@@ -612,4 +574,5 @@
       </div>
     </div>
   {/each}
+  {/if}
 </div>

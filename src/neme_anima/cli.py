@@ -23,6 +23,10 @@ character_app = typer.Typer(
 app.add_typer(character_app, name="character")
 tags_app = typer.Typer(name="tags", help="Manage the danbooru tag list used for autocomplete.")
 app.add_typer(tags_app, name="tags")
+settings_app = typer.Typer(
+    name="settings", help="Global defaults applied to every new project.",
+)
+app.add_typer(settings_app, name="settings")
 console = Console()
 
 
@@ -226,6 +230,43 @@ def tags_fetch(
         console.print(f"[red]error:[/red] {e}")
         raise typer.Exit(code=1) from e
     console.print(f"[green]done[/green] {dest} ({dest.stat().st_size // 1024} KiB)")
+
+
+@settings_app.command("show")
+def settings_show() -> None:
+    """Print the global defaults file location and its (validated) contents."""
+    import json as _json
+
+    from neme_anima import global_settings
+
+    console.print(f"file: {global_settings.settings_path()}")
+    problem = global_settings.file_problem()
+    if problem:
+        console.print(f"[yellow]warning:[/yellow] {problem}")
+    print(_json.dumps(global_settings.load(), indent=2))
+
+
+@settings_app.command("set-paths")
+def settings_set_paths(
+    diffusion_pipe_dir: str = typer.Option("", help="diffusion-pipe checkout."),
+    dit_path: str = typer.Option("", help="Anima DiT .safetensors."),
+    vae_path: str = typer.Option("", help="VAE .safetensors."),
+    llm_path: str = typer.Option("", help="Text-encoder .safetensors."),
+) -> None:
+    """Set the trainer paths new projects start with. Every other global
+    default in the file is kept (the installer calls this)."""
+    from neme_anima import global_settings
+
+    backup = global_settings.set_paths({
+        "diffusion_pipe_dir": diffusion_pipe_dir, "dit_path": dit_path,
+        "vae_path": vae_path, "llm_path": llm_path,
+    })
+    if backup is not None:
+        console.print(
+            f"[yellow]warning:[/yellow] the old file wasn't valid JSON — "
+            f"moved it to {backup}",
+        )
+    console.print(f"[green]saved[/green] {global_settings.settings_path()}")
 
 
 @app.command()
