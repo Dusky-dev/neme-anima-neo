@@ -1233,6 +1233,19 @@ def tag_safetensors_metadata(path: Path, metadata: dict[str, str]) -> bool:
     return True
 
 
+def _run_toml_rank(run_toml: Path | None) -> int | None:
+    if run_toml is None:
+        return None
+    try:
+        import tomllib
+
+        with open(run_toml, "rb") as f:
+            rank = (tomllib.load(f).get("adapter") or {}).get("rank")
+    except (OSError, ValueError):
+        return None
+    return rank if isinstance(rank, int) and not isinstance(rank, bool) else None
+
+
 def build_safetensors_provenance_metadata(
     project: Project,
     *,
@@ -1267,7 +1280,9 @@ def build_safetensors_provenance_metadata(
         "neme_anima_trainer": "diffusion-pipe",
         "neme_anima_model_type": "anima",
         "neme_anima_adapter_type": "lora",
-        "neme_anima_rank": str(cfg.rank),
+        # The run's own rank (run.toml), not the project's current setting:
+        # a later edit or a backfill must not mislabel an old LoRA.
+        "neme_anima_rank": str(_run_toml_rank(run_toml) or cfg.rank),
         "neme_anima_caption_mode": cfg.caption_mode,
     }
     trigger = (cfg.trigger_token or "").strip()

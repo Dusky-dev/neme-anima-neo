@@ -33,7 +33,10 @@ Tag counts come from (in order of preference):
    ``.txt`` files, so they reflect any caption edits made since.
 3. The project's current kept frames.
 
-``neme_anima_tag_frequency_source`` records which one was used.
+The first time a fallback is used, its result is saved as the run's snapshot
+(with its source), so a backfilled LoRA keeps the same counts on every later
+export or tag-loras. ``neme_anima_tag_frequency_source`` records which one
+was used.
 """
 
 from __future__ import annotations
@@ -45,6 +48,8 @@ from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from neme_anima.tag import split_sidecar
 
 SNAPSHOT_NAME = "tag_frequency.json"
 _IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp")
@@ -73,12 +78,10 @@ def count_dir(directory: Path) -> tuple[int, dict[str, int]]:
         img_count += 1
         txt = img.with_suffix(".txt")
         try:
-            caption = txt.read_text(encoding="utf-8").splitlines()
+            tag_line, _description = split_sidecar(txt.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError):
             continue
-        if not caption:
-            continue
-        for tag in caption[0].split(","):
+        for tag in tag_line.split(","):
             tag = tag.strip()
             if tag:
                 freq[tag.lower()] += 1
@@ -93,7 +96,7 @@ def _load_toml(path: Path) -> dict:
         return {}
 
 
-def _dataset_dirs(run_dir: Path) -> list[tuple[Path, int]]:
+def _dataset_dirs(run_dir: Path) -> list[tuple[Path, float]]:
     """``[(dir, num_repeats)]`` from the run's dataset.toml. Paths are
     absolute; after a project folder move they no longer exist and the
     caller falls back (see :func:`tag_frequency_for_run`)."""
@@ -103,9 +106,10 @@ def _dataset_dirs(run_dir: Path) -> list[tuple[Path, int]]:
         raw = block.get("path")
         if not isinstance(raw, str):
             continue
-        try:
-            repeats = int(block.get("num_repeats", 1))
-        except (TypeError, ValueError):
+        # Balancing multipliers are fractional (rounded to 0.1): keep the
+        # number exactly as dataset.toml has it.
+        repeats = block.get("num_repeats", 1)
+        if isinstance(repeats, bool) or not isinstance(repeats, (int, float)):
             repeats = 1
         out.append((Path(raw), repeats))
     return out
@@ -122,7 +126,7 @@ def _dir_key(path: Path, used: set[str]) -> str:
     return key
 
 
-def _collect(dirs: list[tuple[Path, int]]) -> dict[str, dict[str, Any]]:
+def _collect(dirs: list[tuple[Path, float]]) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     used: set[str] = set()
     for path, repeats in dirs:
@@ -145,24 +149,33 @@ def snapshot_tag_frequency(run_dir: Path) -> Path | None:
     dirs = _collect(_dataset_dirs(run_dir))
     if not dirs:
         return None
+    return _write_snapshot(run_dir, dirs, SOURCE_SNAPSHOT)
+
+
+def _write_snapshot(run_dir: Path, dirs: dict, source: str) -> Path:
     target = run_dir / SNAPSHOT_NAME
     tmp = target.with_name(target.name + ".tmp")
     tmp.write_text(json.dumps({
         "version": 1,
         "created_at": datetime.now(UTC).isoformat(),
+        "source": source,
         "dirs": dirs,
     }, indent=2), encoding="utf-8")
     tmp.replace(target)
     return target
 
 
-def _read_snapshot(run_dir: Path) -> dict[str, dict[str, Any]] | None:
+def _read_snapshot(run_dir: Path) -> tuple[dict[str, dict[str, Any]], str] | None:
     try:
         raw = json.loads((run_dir / SNAPSHOT_NAME).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, UnicodeDecodeError):
         return None
-    dirs = raw.get("dirs") if isinstance(raw, dict) else None
-    return dirs if isinstance(dirs, dict) and dirs else None
+    if not isinstance(raw, dict):
+        return None
+    dirs = raw.get("dirs")
+    if not isinstance(dirs, dict) or not dirs:
+        return None
+    return dirs, str(raw.get("source") or SOURCE_SNAPSHOT)
 
 
 def tag_frequency_for_run(
@@ -173,17 +186,28 @@ def tag_frequency_for_run(
     run_dir = Path(run_dir)
     snap = _read_snapshot(run_dir)
     if snap:
-        return snap, SOURCE_SNAPSHOT
+        return snap
+    found: tuple[dict, str] | None = None
     staged = _collect(_dataset_dirs(run_dir))
     if not staged and (run_dir / "dataset").is_dir():
         staged = _collect([(run_dir / "dataset", 1)])
     if staged:
-        return staged, SOURCE_STAGED
-    if kept_dir is not None:
+        found = (staged, SOURCE_STAGED)
+    elif kept_dir is not None:
         kept = _collect([(Path(kept_dir), 1)])
         if kept:
-            return kept, SOURCE_KEPT
-    return {}, None
+            found = (kept, SOURCE_KEPT)
+    if found is None:
+        return {}, None
+    # Freeze the backfill: once a LoRA has been given these counts, later
+    # caption edits (or a re-extract) must not quietly change them on the
+    # next export or tag-loras. Best effort; a read-only run dir is fine.
+    if run_dir.is_dir():
+        try:
+            _write_snapshot(run_dir, found[0], found[1])
+        except OSError:
+            pass
+    return found
 
 
 _EPOCH_RE = re.compile(r"^epoch(\d+)$")
@@ -219,7 +243,7 @@ def build_kohya_metadata(
     put("ss_batch_size_per_device", run.get("micro_batch_size_per_gpu"))
     res = dataset.get("resolutions")
     if isinstance(res, list) and res:
-        put("ss_resolution", (res[-1], res[-1]))  # largest bucket, kohya's tuple form
+        put("ss_resolution", (max(res), max(res)))  # largest bucket, kohya's tuple form
     if "enable_ar_bucket" in dataset:
         put("ss_enable_bucket", bool(dataset["enable_ar_bucket"]))
     m = _EPOCH_RE.match(checkpoint_dir.name)
@@ -233,9 +257,9 @@ def build_kohya_metadata(
             k: {"n_repeats": v["n_repeats"], "img_count": v["img_count"]}
             for k, v in dirs.items()
         })
-        out["ss_num_train_images"] = str(
+        out["ss_num_train_images"] = str(round(
             sum(v["img_count"] * v["n_repeats"] for v in dirs.values()),
-        )
+        ))
         out["neme_anima_tag_frequency_source"] = source or ""
     return out
 

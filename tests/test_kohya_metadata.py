@@ -108,9 +108,11 @@ def test_snapshot_and_metadata_single_character(tmp_path):
     assert "ss_network_module" not in md and "ss_network_alpha" not in md
 
 
-def test_multi_character_dirs_and_repeats(tmp_path):
+def test_multi_character_dirs_and_fractional_repeats(tmp_path):
     p = Project.create(tmp_path / "p", name="p")
     p.add_character(name="Sora", slug="sora")
+    p.characters[1].multiply = 1.5  # manual, fractional
+    p.save()
     for i in range(3):
         _frame(p, f"ep1__d{i}", "1girl, red hair", slug="default")
     _frame(p, "ep1__s0", "1boy", slug="sora")
@@ -119,22 +121,35 @@ def test_multi_character_dirs_and_repeats(tmp_path):
     md = km.build_kohya_metadata(run, run / "epoch1")
     dirs = json.loads(md["ss_dataset_dirs"])
     assert set(dirs) == {"default", "sora"}
-    assert dirs["default"]["img_count"] == 3 and dirs["sora"]["img_count"] == 1
-    assert dirs["sora"]["n_repeats"] >= dirs["default"]["n_repeats"]  # balancing
-    total = sum(d["img_count"] * d["n_repeats"] for d in dirs.values())
-    assert md["ss_num_train_images"] == str(total)
+    assert dirs["sora"] == {"n_repeats": 1.5, "img_count": 1}  # not truncated to 1
+    assert dirs["default"]["img_count"] == 3
+    total = 3 * dirs["default"]["n_repeats"] + 1 * 1.5
+    assert md["ss_num_train_images"] == str(round(total))
     assert json.loads(md["ss_tag_frequency"])["sora"] == {"1boy": 1}
 
 
-def test_backfill_without_snapshot_uses_staged_then_kept(tmp_path):
+def test_backfill_is_frozen_after_first_use(tmp_path):
     p = Project.create(tmp_path / "p", name="p")
     _frame(p, "ep1__a", "1girl")
     run = _stage_run(p)  # an "old" run: staged, never snapshotted
     dirs, source = km.tag_frequency_for_run(run, kept_dir=p.kept_dir)
     assert source == km.SOURCE_STAGED and dirs["dataset"]["tags"] == {"1girl": 1}
 
+    # Later caption edits and a re-extract must not change that LoRA's tags.
+    (p.kept_dir / "ep1__a.txt").write_text("something, else")
     import shutil
     shutil.rmtree(run / "dataset")
+    assert km.tag_frequency_for_run(run, kept_dir=p.kept_dir) == (dirs, source)
+    md = km.build_kohya_metadata(run, run / "epoch1", kept_dir=p.kept_dir)
+    assert json.loads(md["ss_tag_frequency"]) == {"dataset": {"1girl": 1}}
+    assert md["neme_anima_tag_frequency_source"] == km.SOURCE_STAGED
+
+
+def test_kept_fallback_and_nothing_at_all(tmp_path):
+    p = Project.create(tmp_path / "p", name="p")
+    _frame(p, "ep1__a", "1girl")
+    run = p.training_runs_dir / "nodata"
+    run.mkdir(parents=True)  # no dataset.toml, no staged dir
     dirs, source = km.tag_frequency_for_run(run, kept_dir=p.kept_dir)
     assert source == km.SOURCE_KEPT and dirs["kept"]["tags"] == {"1girl": 1}
 
@@ -143,6 +158,35 @@ def test_backfill_without_snapshot_uses_staged_then_kept(tmp_path):
     r2.mkdir(parents=True)
     assert km.tag_frequency_for_run(r2, kept_dir=empty.kept_dir) == ({}, None)
     assert "ss_tag_frequency" not in km.build_kohya_metadata(r2, r2 / "epoch1")
+    assert not (r2 / km.SNAPSHOT_NAME).exists()
+
+
+def test_description_only_sidecar_adds_no_tags(tmp_path):
+    d = tmp_path / "d"
+    d.mkdir()
+    _png(d / "a.png")
+    (d / "a.txt").write_text("\nA girl, smiling, in a park.")
+    assert km.count_dir(d) == (1, {})
+
+
+def test_nested_checkpoint_layout_and_rank_from_run(tmp_path):
+    p = Project.create(tmp_path / "p", name="p")
+    p.training.rank = 16
+    p.save()
+    _frame(p, "ep1__a", "1girl, solo")
+    run = _stage_run(p)
+    km.snapshot_tag_frequency(run)
+    # diffusion-pipe nests epoch dirs under a timestamped sub-run dir.
+    weights = run / "20261202_10-00-00" / "epoch3" / "adapter_model.safetensors"
+    _tiny_safetensors(weights)
+    p.training.rank = 64  # changed after the run
+    p.save()
+    assert training_lib.tag_run_safetensors(p, run)
+    md = _meta(weights)
+    assert md["ss_epoch"] == "3"
+    assert md["ss_network_dim"] == "16"
+    assert md["neme_anima_rank"] == "16"
+    assert json.loads(md["ss_tag_frequency"]) == {"dataset": {"1girl": 1, "solo": 1}}
 
 
 def test_moved_project_falls_back_to_kept_frames(tmp_path):
