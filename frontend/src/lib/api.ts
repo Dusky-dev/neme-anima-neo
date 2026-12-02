@@ -4,7 +4,7 @@ import type {
   ProjectListEntry, ProjectView, QueueItem, Segment,
   TagReview, TagReviewItem, TrainingConfig, TrainingConfigResponse,
   TrainingStatus, TrainingRun, TrainingCheckpoint, TrainingDatasetPreview,
-  TrainingPathCheck, TrainingLogResponse, TrainingSamplesResponse, TrainingTomlPreview, WipePreview,
+  TrainingPathCheck, TrainingLogResponse, TrainingSamplesResponse, TrainingTomlPreview, WipePreview, BatchInfo,
 } from "./types";
 
 /** Server-side sentinel for the Frames-tab "unsorted" filter. Mirrors the
@@ -194,6 +194,21 @@ export const rerunSource = (slug: string, idx: number) =>
     `/api/projects/${encodeURIComponent(slug)}/sources/${idx}/rerun`,
     { method: "POST" },
   );
+
+export const extractBatch = (slug: string, sourceIndices: number[] | null) =>
+  request<{ job_id: string }>(
+    `/api/projects/${encodeURIComponent(slug)}/sources/extract-batch`,
+    { method: "POST", body: JSON.stringify({ source_indices: sourceIndices }) },
+  );
+
+export const resumeBatch = (slug: string) =>
+  request<{ job_id: string }>(
+    `/api/projects/${encodeURIComponent(slug)}/sources/extract-batch/resume`,
+    { method: "POST" },
+  );
+
+export const getBatch = (slug: string) =>
+  request<BatchInfo>(`/api/projects/${encodeURIComponent(slug)}/batch`);
 
 export const sourceWipePreview = (slug: string, idx: number) =>
   request<WipePreview>(

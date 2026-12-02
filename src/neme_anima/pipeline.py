@@ -163,6 +163,187 @@ def _allowed_frame_ranges(
     return out or None
 
 
+def _scan_video(
+    *, project: Project, source: Source, video_stem: str, vid: Video,
+    thresholds: Thresholds, writer: OutputWriter, progress: PipelineProgress,
+) -> list[Tracklet]:
+    """Scenes → person detection → tracking for one video (YOLO only).
+
+    Writes ``scenes.parquet`` + ``tracklets.parquet`` and stamps the cache
+    freshness snapshot. Never touches ``kept/`` or ``rejected/`` — the wipe
+    belongs to the identify step, so a batch run can scan every video before
+    any curated frame is at risk.
+    """
+    # Drop any previous freshness stamp first: if this scan dies half-way
+    # through rewriting the parquets, a surviving stamp would make the torn
+    # cache read as "current".
+    (project.cache_dir_for(video_stem) / "extraction_meta.json").unlink(missing_ok=True)
+    progress.stage_start("scenes", "Scene detection", message="Analysing shots")
+    # When the user has restricted this source to a set of time segments,
+    # hand the frame ranges to detect_scenes so PySceneDetect only scans
+    # those windows. ContentDetector is a purely local frame-to-frame
+    # algorithm, so per-window scans produce the same cuts as a whole-
+    # video scan clipped to the same windows — at a fraction of the
+    # wall-clock cost on a long source. ``None`` (no segments configured)
+    # keeps the legacy whole-video path byte-identical.
+    allowed_ranges = _allowed_frame_ranges(source, vid.fps)
+    scenes = detect_scenes(
+        Path(source.path),
+        content_threshold=thresholds.scene.threshold,
+        min_scene_len_frames=thresholds.scene.min_scene_len_frames,
+        time_ranges=allowed_ranges,
+    )
+    if allowed_ranges is not None:
+        console.print(
+            f"segments: {len(source.segments)} time range(s) → "
+            f"{len(scenes)} scene(s)"
+        )
+        if not scenes:
+            raise ValueError(
+                "configured segments do not overlap the video — every range "
+                "falls outside the video (or past its duration of "
+                f"{vid.duration_seconds:.1f}s)"
+            )
+    console.print(f"scenes: {len(scenes)}")
+    writer.write_scenes(scenes)
+    progress.stage_done("scenes", message=f"{len(scenes)} scene{'s' if len(scenes)!=1 else ''}")
+
+    detector = Detector(
+        person_score_min=thresholds.detect.person_score_min,
+        face_score_min=thresholds.detect.face_score_min,
+    )
+
+    per_scene: dict[int, list[FrameDetections]] = defaultdict(list)
+    stride = max(1, thresholds.detect.frame_stride)
+    total_frames = sum(len(range(s.start_frame, s.end_frame, stride)) for s in scenes)
+
+    progress.stage_start(
+        "detect", "Person detection",
+        total=total_frames,
+        message=f"0 / {total_frames:,} frames",
+    )
+    with _make_progress() as p:
+        task = p.add_task("detect", total=total_frames)
+        seen = 0
+        for scene in scenes:
+            for fi, frame in vid.iter_frames(
+                start=scene.start_frame, end=scene.end_frame, stride=stride
+            ):
+                fd = detector.detect_frame(fi, frame, with_faces=thresholds.detect.detect_faces)
+                per_scene[scene.index].append(fd)
+                p.advance(task)
+                seen += 1
+                progress.stage_advance("detect")
+    progress.stage_done("detect", message=f"{total_frames:,} frames scanned")
+
+    progress.stage_start("track", "Tracking", message="Building tracklets")
+    tracklets: list[Tracklet] = []
+    track_cfg = thresholds.track
+    track_cfg = type(track_cfg)(
+        track_thresh=track_cfg.track_thresh, match_thresh=track_cfg.match_thresh,
+        frame_rate=int(round(vid.fps)) or 30,
+        track_buffer=track_cfg.track_buffer, min_tracklet_len=track_cfg.min_tracklet_len,
+    )
+    for scene in scenes:
+        scene_dets = per_scene.get(scene.index, [])
+        if scene_dets:
+            tracklets.extend(track_scene(scene.index, scene_dets, track_cfg))
+    console.print(f"tracklets: {len(tracklets)}")
+    writer.write_tracklets(tracklets)
+    # Stamp the cache freshness snapshot AFTER the parquet writes so the
+    # state on disk is internally consistent — extraction_meta.json is
+    # written if and only if both scenes.parquet and tracklets.parquet
+    # are present and reflect the current scene/detect/track thresholds.
+    stamp_meta(project, video_stem, thresholds)
+    progress.stage_done("track", message=f"{len(tracklets)} tracklet{'s' if len(tracklets)!=1 else ''}")
+    return tracklets
+
+
+def _identify_and_save(
+    *, project: Project, video_stem: str, vid: Video, tracklets: list[Tracklet],
+    refs_by_slug: dict[str, list[Path]], thresholds: Thresholds,
+    writer: OutputWriter, progress: PipelineProgress,
+) -> tuple[int, int]:
+    """Route every tracklet to a character (CCIP), pick + crop frames, write
+    kept images (with empty sidecars) and rejected samples.
+
+    Caller is responsible for the scoped wipe beforehand. Returns
+    ``(kept, rejected)``.
+    """
+    router = MultiCharacterRouter(refs_by_slug=refs_by_slug, cfg=thresholds.identify)
+    progress.stage_start(
+        "identify", "Identify · select · save",
+        total=len(tracklets),
+        message=f"0 / {len(tracklets)} tracklets",
+    )
+    with _make_progress() as p:
+        task = p.add_task("identify+save", total=len(tracklets))
+        kept, rejected, skipped_collisions = 0, 0, 0
+        for tracklet in tracklets:
+            routed = router.route_tracklet(tracklet, vid)
+            if routed.character_slug is None:
+                _save_one_rejected_sample(
+                    writer, vid, tracklet, routed.score.median_distance,
+                    thresholds, video_stem,
+                )
+                rejected += 1
+                p.advance(task)
+                progress.stage_advance("identify")
+                progress.stage_message(
+                    "identify",
+                    f"{kept + rejected} / {len(tracklets)} · kept {kept} · rejected {rejected}",
+                )
+                continue
+            ref_features = router.reference_features(routed.character_slug)
+            picks = select_frames(tracklet, vid, ref_features, thresholds.frame_select)
+            for pick in picks:
+                target_filename = OutputWriter.filename_for(
+                    video_stem=video_stem, scene_idx=pick.scene_idx,
+                    tracklet_id=pick.tracklet_id, frame_idx=pick.frame_idx,
+                )
+                target_png = project.kept_dir / f"{target_filename}.png"
+                # Collision guard: scoped wipe just deleted every file
+                # belonging to an active character, so any file still at
+                # this path must belong to a preserved (non-active)
+                # character. Yield to the preserved owner — overwriting
+                # would silently destroy curation that the user
+                # explicitly chose to keep by opting their character out.
+                if target_png.exists():
+                    skipped_collisions += 1
+                    continue
+                frame = vid.get(pick.frame_idx)
+                cropped = crop_frame(frame, pick.detection_bbox, thresholds.crop, compute_mask=False)
+                rec = FrameRecord(
+                    filename=target_filename,
+                    kept=True,
+                    scene_idx=pick.scene_idx, tracklet_id=pick.tracklet_id,
+                    frame_idx=pick.frame_idx,
+                    timestamp_seconds=pick.frame_idx / vid.fps if vid.fps else 0.0,
+                    bbox=pick.detection_bbox,
+                    ccip_distance=pick.ccip_distance,
+                    sharpness=pick.sharpness, visibility=pick.visibility, aspect=pick.aspect,
+                    score=pick.score, video_stem=video_stem,
+                    character_slug=routed.character_slug,
+                )
+                # Defer tagging — write the image with an empty .txt so the
+                # user can review/delete kept frames before paying the
+                # tagger cost on them.
+                writer.write_kept_image(rec, cropped.image_rgb)
+                kept += 1
+            p.advance(task)
+            progress.stage_advance("identify")
+            progress.stage_message(
+                "identify",
+                f"{kept + rejected} / {len(tracklets)} · kept {kept} · rejected {rejected}",
+            )
+
+    summary_msg = f"kept {kept} · rejected {rejected}"
+    if skipped_collisions:
+        summary_msg += f" · {skipped_collisions} preserved-owner collision(s) skipped"
+    progress.stage_done("identify", message=summary_msg)
+    return kept, rejected
+
+
 def _run_extract_inner(
     *, project: Project, source_idx: int, progress: PipelineProgress,
     release_models: bool,
@@ -220,156 +401,16 @@ def _run_extract_inner(
             ),
         )
 
-        progress.stage_start("scenes", "Scene detection", message="Analysing shots")
-        # When the user has restricted this source to a set of time segments,
-        # hand the frame ranges to detect_scenes so PySceneDetect only scans
-        # those windows. ContentDetector is a purely local frame-to-frame
-        # algorithm, so per-window scans produce the same cuts as a whole-
-        # video scan clipped to the same windows — at a fraction of the
-        # wall-clock cost on a long source. ``None`` (no segments configured)
-        # keeps the legacy whole-video path byte-identical.
-        allowed_ranges = _allowed_frame_ranges(source, vid.fps)
-        scenes = detect_scenes(
-            video_path,
-            content_threshold=thresholds.scene.threshold,
-            min_scene_len_frames=thresholds.scene.min_scene_len_frames,
-            time_ranges=allowed_ranges,
-        )
-        if allowed_ranges is not None:
-            console.print(
-                f"segments: {len(source.segments)} time range(s) → "
-                f"{len(scenes)} scene(s)"
-            )
-            if not scenes:
-                raise ValueError(
-                    "configured segments do not overlap the video — every range "
-                    "falls outside the video (or past its duration of "
-                    f"{vid.duration_seconds:.1f}s)"
-                )
-        console.print(f"scenes: {len(scenes)}")
-        writer.write_scenes(scenes)
-        progress.stage_done("scenes", message=f"{len(scenes)} scene{'s' if len(scenes)!=1 else ''}")
-
-        router = MultiCharacterRouter(refs_by_slug=refs_by_slug, cfg=thresholds.identify)
-        detector = Detector(
-            person_score_min=thresholds.detect.person_score_min,
-            face_score_min=thresholds.detect.face_score_min,
+        tracklets = _scan_video(
+            project=project, source=source, video_stem=video_stem, vid=vid,
+            thresholds=thresholds, writer=writer, progress=progress,
         )
 
-        per_scene: dict[int, list[FrameDetections]] = defaultdict(list)
-        stride = max(1, thresholds.detect.frame_stride)
-        total_frames = sum(len(range(s.start_frame, s.end_frame, stride)) for s in scenes)
-
-        progress.stage_start(
-            "detect", "Person detection",
-            total=total_frames,
-            message=f"0 / {total_frames:,} frames",
+        kept, rejected = _identify_and_save(
+            project=project, video_stem=video_stem, vid=vid, tracklets=tracklets,
+            refs_by_slug=refs_by_slug, thresholds=thresholds,
+            writer=writer, progress=progress,
         )
-        with _make_progress() as p:
-            task = p.add_task("detect", total=total_frames)
-            seen = 0
-            for scene in scenes:
-                for fi, frame in vid.iter_frames(
-                    start=scene.start_frame, end=scene.end_frame, stride=stride
-                ):
-                    fd = detector.detect_frame(fi, frame, with_faces=thresholds.detect.detect_faces)
-                    per_scene[scene.index].append(fd)
-                    p.advance(task)
-                    seen += 1
-                    progress.stage_advance("detect")
-        progress.stage_done("detect", message=f"{total_frames:,} frames scanned")
-
-        progress.stage_start("track", "Tracking", message="Building tracklets")
-        tracklets: list[Tracklet] = []
-        track_cfg = thresholds.track
-        track_cfg = type(track_cfg)(
-            track_thresh=track_cfg.track_thresh, match_thresh=track_cfg.match_thresh,
-            frame_rate=int(round(vid.fps)) or 30,
-            track_buffer=track_cfg.track_buffer, min_tracklet_len=track_cfg.min_tracklet_len,
-        )
-        for scene in scenes:
-            scene_dets = per_scene.get(scene.index, [])
-            if scene_dets:
-                tracklets.extend(track_scene(scene.index, scene_dets, track_cfg))
-        console.print(f"tracklets: {len(tracklets)}")
-        writer.write_tracklets(tracklets)
-        # Stamp the cache freshness snapshot AFTER the parquet writes so the
-        # state on disk is internally consistent — extraction_meta.json is
-        # written if and only if both scenes.parquet and tracklets.parquet
-        # are present and reflect the current scene/detect/track thresholds.
-        stamp_meta(project, video_stem, thresholds)
-        progress.stage_done("track", message=f"{len(tracklets)} tracklet{'s' if len(tracklets)!=1 else ''}")
-
-        progress.stage_start(
-            "identify", "Identify · select · save",
-            total=len(tracklets),
-            message=f"0 / {len(tracklets)} tracklets",
-        )
-        with _make_progress() as p:
-            task = p.add_task("identify+save", total=len(tracklets))
-            kept, rejected, skipped_collisions = 0, 0, 0
-            for tracklet in tracklets:
-                routed = router.route_tracklet(tracklet, vid)
-                if routed.character_slug is None:
-                    _save_one_rejected_sample(
-                        writer, vid, tracklet, routed.score.median_distance,
-                        thresholds, video_stem,
-                    )
-                    rejected += 1
-                    p.advance(task)
-                    progress.stage_advance("identify")
-                    progress.stage_message(
-                        "identify",
-                        f"{kept + rejected} / {len(tracklets)} · kept {kept} · rejected {rejected}",
-                    )
-                    continue
-                ref_features = router.reference_features(routed.character_slug)
-                picks = select_frames(tracklet, vid, ref_features, thresholds.frame_select)
-                for pick in picks:
-                    target_filename = OutputWriter.filename_for(
-                        video_stem=video_stem, scene_idx=pick.scene_idx,
-                        tracklet_id=pick.tracklet_id, frame_idx=pick.frame_idx,
-                    )
-                    target_png = project.kept_dir / f"{target_filename}.png"
-                    # Collision guard: scoped wipe just deleted every file
-                    # belonging to an active character, so any file still at
-                    # this path must belong to a preserved (non-active)
-                    # character. Yield to the preserved owner — overwriting
-                    # would silently destroy curation that the user
-                    # explicitly chose to keep by opting their character out.
-                    if target_png.exists():
-                        skipped_collisions += 1
-                        continue
-                    frame = vid.get(pick.frame_idx)
-                    cropped = crop_frame(frame, pick.detection_bbox, thresholds.crop, compute_mask=False)
-                    rec = FrameRecord(
-                        filename=target_filename,
-                        kept=True,
-                        scene_idx=pick.scene_idx, tracklet_id=pick.tracklet_id,
-                        frame_idx=pick.frame_idx,
-                        timestamp_seconds=pick.frame_idx / vid.fps if vid.fps else 0.0,
-                        bbox=pick.detection_bbox,
-                        ccip_distance=pick.ccip_distance,
-                        sharpness=pick.sharpness, visibility=pick.visibility, aspect=pick.aspect,
-                        score=pick.score, video_stem=video_stem,
-                        character_slug=routed.character_slug,
-                    )
-                    # Defer tagging — write the image with an empty .txt so the
-                    # user can review/delete kept frames before paying the
-                    # tagger cost on them.
-                    writer.write_kept_image(rec, cropped.image_rgb)
-                    kept += 1
-                p.advance(task)
-                progress.stage_advance("identify")
-                progress.stage_message(
-                    "identify",
-                    f"{kept + rejected} / {len(tracklets)} · kept {kept} · rejected {rejected}",
-                )
-
-        summary_msg = f"kept {kept} · rejected {rejected}"
-        if skipped_collisions:
-            summary_msg += f" · {skipped_collisions} preserved-owner collision(s) skipped"
-        progress.stage_done("identify", message=summary_msg)
 
         dedup_report = dedup_kept_for_video(
             project=project, video_stem=video_stem,
@@ -404,8 +445,13 @@ def _run_tag_stage(
     *, project: Project, video_stem: str, thresholds: Thresholds,
     progress: PipelineProgress, pause: bool,
     preserve_owned_by: set[str] | None = None,
+    skip_already_tagged: bool = False,
 ) -> None:
     """Tag every kept frame currently on disk for ``video_stem``.
+
+    ``skip_already_tagged`` (batch resume only) leaves frames whose sidecar
+    already has content alone, so an interrupted tag pass picks up where it
+    stopped instead of re-running WD14 / the LLM on finished frames.
 
     Splitting tagging out of the identify loop lets the UI pause here so the
     user can delete unwanted frames before they get tagged. Files the user
@@ -479,6 +525,20 @@ def _run_tag_stage(
                 continue
             kept_pending.append(png)
         pending = kept_pending
+    skipped_tagged = 0
+    if skip_already_tagged:
+        untagged: list[Path] = []
+        for png in pending:
+            txt = png.with_suffix(".txt")
+            try:
+                has_tags = txt.is_file() and txt.read_text(encoding="utf-8").strip() != ""
+            except OSError:
+                has_tags = False
+            if has_tags:
+                skipped_tagged += 1
+            else:
+                untagged.append(png)
+        pending = untagged
     pending.sort()
     progress.stage_start(
         "tag", "Tagging", total=len(pending),
@@ -490,6 +550,8 @@ def _run_tag_stage(
             msg += f" · cleaned {swept_crop_sidecars} stray crop sidecar(s)"
         if skipped_preserved:
             msg += f" · skipped {skipped_preserved} preserved frame(s)"
+        if skipped_tagged:
+            msg += f" · {skipped_tagged} already tagged"
         progress.stage_done("tag", message=msg)
         return
 
@@ -520,9 +582,14 @@ def _run_tag_stage(
             description = ""
             if llm_active:
                 description = _safe_describe(image_src, project, tag_res.text)
-            png.with_suffix(".txt").write_text(
+            # tmp + replace: a crash mid-write must never leave a truncated
+            # sidecar that a resumed run would mistake for a finished one.
+            sidecar = png.with_suffix(".txt")
+            tmp_sidecar = sidecar.with_name(sidecar.name + ".tmp")
+            tmp_sidecar.write_text(
                 join_sidecar(tag_res.text, description), encoding="utf-8",
             )
+            tmp_sidecar.replace(sidecar)
             tagged += 1
             p.advance(task)
             progress.stage_advance("tag")
@@ -534,6 +601,8 @@ def _run_tag_stage(
         done_msg += f" · cleaned {swept_crop_sidecars} stray crop sidecar(s)"
     if skipped_preserved:
         done_msg += f" · skipped {skipped_preserved} preserved frame(s)"
+    if skipped_tagged:
+        done_msg += f" · {skipped_tagged} already tagged"
     progress.stage_done("tag", message=done_msg)
 
 
@@ -816,7 +885,6 @@ def _run_rerun_inner(
         console.print(f"cached tracklets: {len(tracklets)}")
 
         vid = Video(Path(project.sources[source_idx].path))
-        router = MultiCharacterRouter(refs_by_slug=refs_by_slug, cfg=thresholds.identify)
 
         # Same scoped-wipe semantics as Extract: preserve frames belonging
         # to non-active characters. Re-process is the iteration loop, so the
@@ -840,71 +908,11 @@ def _run_rerun_inner(
             message=f"{len(tracklets)} cached tracklet{'s' if len(tracklets)!=1 else ''}",
         )
 
-        progress.stage_start(
-            "identify", "Identify · select · save",
-            total=len(tracklets),
-            message=f"0 / {len(tracklets)} tracklets",
+        kept, rejected = _identify_and_save(
+            project=project, video_stem=video_stem, vid=vid, tracklets=tracklets,
+            refs_by_slug=refs_by_slug, thresholds=thresholds,
+            writer=writer, progress=progress,
         )
-        with _make_progress() as p:
-            task = p.add_task("rerun", total=len(tracklets))
-            kept, rejected, skipped_collisions = 0, 0, 0
-            for tracklet in tracklets:
-                routed = router.route_tracklet(tracklet, vid)
-                if routed.character_slug is None:
-                    _save_one_rejected_sample(
-                        writer, vid, tracklet, routed.score.median_distance,
-                        thresholds, video_stem,
-                    )
-                    rejected += 1
-                    p.advance(task)
-                    progress.stage_advance("identify")
-                    progress.stage_message(
-                        "identify",
-                        f"{kept + rejected} / {len(tracklets)} · kept {kept} · rejected {rejected}",
-                    )
-                    continue
-                ref_features = router.reference_features(routed.character_slug)
-                picks = select_frames(tracklet, vid, ref_features, thresholds.frame_select)
-                for pick in picks:
-                    target_filename = OutputWriter.filename_for(
-                        video_stem=video_stem, scene_idx=pick.scene_idx,
-                        tracklet_id=pick.tracklet_id, frame_idx=pick.frame_idx,
-                    )
-                    target_png = project.kept_dir / f"{target_filename}.png"
-                    # Same collision guard as Extract — yield to a preserved
-                    # frame at the same path. Re-process with an unchanged
-                    # detection cache means filenames are MORE likely to
-                    # collide than in Extract (tracklet IDs are stable), so
-                    # this guard fires more often here.
-                    if target_png.exists():
-                        skipped_collisions += 1
-                        continue
-                    frame = vid.get(pick.frame_idx)
-                    cropped = crop_frame(frame, pick.detection_bbox, thresholds.crop, compute_mask=False)
-                    rec = FrameRecord(
-                        filename=target_filename,
-                        kept=True,
-                        scene_idx=pick.scene_idx, tracklet_id=pick.tracklet_id,
-                        frame_idx=pick.frame_idx,
-                        timestamp_seconds=pick.frame_idx / vid.fps if vid.fps else 0.0,
-                        bbox=pick.detection_bbox,
-                        ccip_distance=pick.ccip_distance,
-                        sharpness=pick.sharpness, visibility=pick.visibility, aspect=pick.aspect,
-                        score=pick.score, video_stem=video_stem,
-                        character_slug=routed.character_slug,
-                    )
-                    writer.write_kept_image(rec, cropped.image_rgb)
-                    kept += 1
-                p.advance(task)
-                progress.stage_advance("identify")
-                progress.stage_message(
-                    "identify",
-                    f"{kept + rejected} / {len(tracklets)} · kept {kept} · rejected {rejected}",
-                )
-        summary_msg = f"kept {kept} · rejected {rejected}"
-        if skipped_collisions:
-            summary_msg += f" · {skipped_collisions} preserved-owner collision(s) skipped"
-        progress.stage_done("identify", message=summary_msg)
 
         dedup_report = dedup_kept_for_video(
             project=project, video_stem=video_stem,

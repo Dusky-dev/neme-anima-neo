@@ -101,11 +101,32 @@ def project_extract(
     project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
     video: str | None = typer.Option(None, "--video", "-v",
                                      help="Video stem to extract; default = all sources sequentially."),
+    batch: bool = typer.Option(
+        False, "--batch", "-b",
+        help="Stage-major batch: detect every video, then identify every video, "
+             "then tag every video (one model on the GPU at a time). Resumable.",
+    ),
+    resume: bool = typer.Option(
+        False, "--resume",
+        help="Continue the project's interrupted batch (implies --batch).",
+    ),
 ) -> None:
     """Run extraction on one or all sources in this project."""
     from neme_anima.pipeline import run_extract
 
     p = Project.load(project_dir)
+    if resume:
+        if video:
+            console.print("[red]error:[/red] --resume continues the saved batch; drop --video")
+            raise typer.Exit(code=1)
+        from neme_anima.pipeline_batch import run_extract_batch
+        try:
+            state = run_extract_batch(project=p, resume=True)
+        except ValueError as e:
+            console.print(f"[red]error:[/red] {e}")
+            raise typer.Exit(code=1) from e
+        _report_batch(state)
+        return
     indices = (
         [i for i, s in enumerate(p.sources) if Path(s.path).stem == video]
         if video else list(range(len(p.sources)))
@@ -113,8 +134,20 @@ def project_extract(
     if not indices:
         console.print(f"[red]error:[/red] no matching source")
         raise typer.Exit(code=1)
+    if batch:
+        from neme_anima.pipeline_batch import run_extract_batch
+        _report_batch(run_extract_batch(project=p, source_indices=indices))
+        return
     for i in indices:
         run_extract(project=p, source_idx=i)
+
+
+def _report_batch(state) -> None:
+    failed = {s: v.error for s, v in state.videos.items() if v.failed}
+    for stem, err in failed.items():
+        console.print(f"[red]failed[/red] {stem}: {err}")
+    if failed:
+        raise typer.Exit(code=1)
 
 
 @project_app.command("rerun")

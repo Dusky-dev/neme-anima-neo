@@ -17,8 +17,20 @@ const RERUN_STAGE_KEYS: Array<[string, string]> = [
   ["tag", "Tagging"],
 ];
 
-function pendingStages(kind: "extract" | "rerun"): PipelineStage[] {
-  const defs = kind === "rerun" ? RERUN_STAGE_KEYS : EXTRACT_STAGE_KEYS;
+const BATCH_STAGE_KEYS: Array<[string, string]> = [
+  ["setup", "Setup"],
+  ["scan", "Detect · track (all videos)"],
+  ["identify", "Identify · select · dedup (all videos)"],
+  ["tag", "Tagging (all videos)"],
+];
+
+type JobKind = "extract" | "rerun" | "extract_batch";
+
+function pendingStages(kind: JobKind): PipelineStage[] {
+  const defs =
+    kind === "rerun" ? RERUN_STAGE_KEYS
+    : kind === "extract_batch" ? BATCH_STAGE_KEYS
+    : EXTRACT_STAGE_KEYS;
   return defs.map(([key, label]) => ({
     key, label, status: "pending", current: 0, total: 0, pct: 0, message: "",
   }));
@@ -31,8 +43,8 @@ class JobsStore {
   seedPending(args: {
     job_id: string;
     project: string;
-    source_idx: number;
-    kind: "extract" | "rerun";
+    source_idx: number | null;
+    kind: JobKind;
   }) {
     if (this.byJobId[args.job_id]) return;
     this.byJobId[args.job_id] = {
@@ -68,6 +80,16 @@ class JobsStore {
         updated_at: Date.now(),
       };
     }
+  }
+
+  /** Most recent batch job for a project (batch jobs have no source_idx). */
+  latestBatch(slug: string): JobStages | null {
+    let best: JobStages | null = null;
+    for (const job of Object.values(this.byJobId)) {
+      if (job.project !== slug || job.kind !== "extract_batch") continue;
+      if (!best || job.updated_at > best.updated_at) best = job;
+    }
+    return best;
   }
 
   /** Find the most recent job for a given (project slug, source index). */

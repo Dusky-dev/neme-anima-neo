@@ -3,6 +3,7 @@
   import { projectsStore } from "$lib/stores/projects.svelte";
   import { toasts } from "$lib/stores/toasts.svelte";
   import { viewStore } from "$lib/stores/view.svelte";
+  import BatchPanel from "./BatchPanel.svelte";
   import CharacterStrip from "./CharacterStrip.svelte";
   import VideoRow from "./VideoRow.svelte";
 
@@ -215,6 +216,7 @@
     {#if projectsStore.active.sources.length === 0}
       <p class="text-slate-500 text-sm py-8 text-center">No videos yet. Pick a folder above.</p>
     {:else}
+      <BatchPanel />
       {#each projectsStore.active.sources as s, i (s.path)}
         <VideoRow source={s} sourceIdx={i} />
       {/each}

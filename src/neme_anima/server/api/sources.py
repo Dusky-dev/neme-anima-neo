@@ -266,6 +266,98 @@ async def rerun(
     return {"job_id": job_id}
 
 
+class ExtractBatchBody(BaseModel):
+    # ``None`` = every source in the project.
+    source_indices: list[int] | None = None
+
+
+def _active_batch_job(request: Request, project: Project) -> str | None:
+    """Job id of a pending/running batch for this project, if any."""
+    folder = str(project.root.resolve())
+    for j in request.app.state.queue.snapshot():
+        if (
+            j.payload.get("kind") == "extract_batch"
+            and j.payload.get("project_folder") == folder
+            and j.status.value in ("pending", "running")
+        ):
+            return j.job_id
+    return None
+
+
+@router.get("/{slug}/batch")
+async def get_batch(
+    request: Request,
+    project: Project = Depends(deps.get_project),  # noqa: B008
+) -> dict:
+    """The persisted batch state (``None`` when no batch ever ran) plus the
+    id of a queued/running batch job. ``resumable`` is what the UI keys the
+    "Resume interrupted batch" button on: an unfinished batch that isn't
+    already being worked on — i.e. the server or the job died mid-batch."""
+    from neme_anima.pipeline_batch import batch_summary, load_batch_state
+
+    state = load_batch_state(project)
+    active = _active_batch_job(request, project)
+    return {
+        "state": batch_summary(state) if state is not None else None,
+        "active_job_id": active,
+        "resumable": state is not None and not state.complete and active is None,
+    }
+
+
+@router.post("/{slug}/sources/extract-batch", status_code=202)
+async def extract_batch(
+    body: ExtractBatchBody,
+    request: Request,
+    project: Project = Depends(deps.get_project),  # noqa: B008
+) -> dict:
+    """Queue a stage-major batch over ``source_indices`` (default: all).
+
+    The caller is responsible for the wipe confirmation — the Sources tab
+    runs every source through ``wipe-preview`` first and leaves out the ones
+    whose curated frames the user didn't agree to wipe.
+    """
+    if _active_batch_job(request, project) is not None:
+        raise HTTPException(status_code=409, detail="a batch is already queued or running")
+    indices = body.source_indices
+    if indices is None:
+        indices = list(range(len(project.sources)))
+    if not indices:
+        raise HTTPException(status_code=400, detail="no sources selected")
+    bad = [i for i in indices if i < 0 or i >= len(project.sources)]
+    if bad:
+        raise HTTPException(status_code=404, detail=f"unknown source index: {bad}")
+    job_id = await request.app.state.queue.submit({
+        "kind": "extract_batch",
+        "project_folder": str(project.root.resolve()),
+        "project_slug": project.slug,
+        "source_indices": indices,
+        "resume": False,
+    })
+    return {"job_id": job_id}
+
+
+@router.post("/{slug}/sources/extract-batch/resume", status_code=202)
+async def resume_batch(
+    request: Request,
+    project: Project = Depends(deps.get_project),  # noqa: B008
+) -> dict:
+    from neme_anima.pipeline_batch import load_batch_state
+
+    if _active_batch_job(request, project) is not None:
+        raise HTTPException(status_code=409, detail="a batch is already queued or running")
+    state = load_batch_state(project)
+    if state is None or state.complete:
+        raise HTTPException(status_code=409, detail="no interrupted batch to resume")
+    job_id = await request.app.state.queue.submit({
+        "kind": "extract_batch",
+        "project_folder": str(project.root.resolve()),
+        "project_slug": project.slug,
+        "source_indices": None,
+        "resume": True,
+    })
+    return {"job_id": job_id}
+
+
 @router.get("/{slug}/sources/{idx}/thumbnail")
 async def get_thumbnail(
     project: Project = Depends(deps.get_project),  # noqa: B008

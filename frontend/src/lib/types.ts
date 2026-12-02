@@ -389,6 +389,35 @@ export interface ConvertStatus {
   error: string;
 }
 
+export type BatchStepStatus = "pending" | "done" | "skipped" | "failed";
+
+export interface BatchVideoState {
+  scan: BatchStepStatus;
+  identify: BatchStepStatus;
+  tag: BatchStepStatus;
+  error: string | null;
+  kept: number | null;
+  rejected: number | null;
+}
+
+export interface BatchStateSummary {
+  batch_id: string;
+  created_at: string;
+  updated_at: string;
+  phase: "scan" | "identify" | "awaiting_tag" | "tag" | "done";
+  complete: boolean;
+  stems: string[];
+  videos: Record<string, BatchVideoState>;
+  failed: Record<string, string>;
+  counts: { scan: number; identify: number; tag: number };
+}
+
+export interface BatchInfo {
+  state: BatchStateSummary | null;
+  active_job_id: string | null;
+  resumable: boolean;
+}
+
 export interface WipePreview {
   video_stem: string;
   active_slugs: string[];
