@@ -77,6 +77,8 @@ For the trainer:
 
 ## One-click install and run
 
+**Recommended.** This is the easiest way to get a working setup: the script installs everything, the trainer included, and is what most people use.
+
 ```sh
 git clone https://github.com/Dusky-dev/neme-anima-neo.git
 cd neme-anima-neo
@@ -232,10 +234,10 @@ Two per-character knobs sit alongside the standard rank/alpha/lr settings:
 
 ![Training tab](docs/neme-anima_train.png)
 
-Training is run through [tdrussell/diffusion-pipe](https://github.com/tdrussell/diffusion-pipe), which has to be set up separately:
+Training is run through [tdrussell/diffusion-pipe](https://github.com/tdrussell/diffusion-pipe). The [one-click installer](#one-click-install-and-run) sets it up for you; to do it by hand:
 
 ```sh
-git clone https://github.com/tdrussell/diffusion-pipe diffusion-pipe
+git clone --recurse-submodules https://github.com/tdrussell/diffusion-pipe diffusion-pipe
 cd diffusion-pipe
 uv venv --python 3.12
 uv pip install --python .venv/bin/python -r requirements.txt
