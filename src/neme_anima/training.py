@@ -550,6 +550,48 @@ def _build_trigger_map(project: Project) -> dict[str, str]:
     return out
 
 
+def staged_caption_transform(project: Project):
+    """``(stem, sidecar_text) -> text`` exactly as :func:`build_dataset_staging`
+    rewrites a kept frame's caption (core-tag pruning, then the owner's
+    trigger). Lets callers that read the project's kept frames directly —
+    the tag-frequency backfill — see what the trainer saw."""
+    prune_map = _build_prune_map(project)
+    trigger_map = _build_trigger_map(project)
+
+    def apply(stem: str, text: str) -> str:
+        core_tags = prune_map.get(stem)
+        if core_tags:
+            from neme_anima.core_tags import prune_sidecar_text
+            text = prune_sidecar_text(text, core_tags)
+        trigger = trigger_map.get(stem)
+        if trigger:
+            text = _prepend_trigger(text, trigger)
+        return text
+
+    return apply
+
+
+def frame_owner_map(project: Project) -> dict[str, str]:
+    """Public alias of the staging owner lookup (``{stem: character_slug}``)."""
+    return _build_owner_map(project)
+
+
+def character_triggers(project: Project) -> dict[str, str]:
+    """``{character_slug: trigger}`` for characters with a trigger. A legacy
+    project-level ``training.trigger_token`` is used when no character has
+    one (older project.json files)."""
+    out = {
+        c.slug: c.trigger_token.strip()
+        for c in project.characters
+        if c.trigger_token.strip()
+    }
+    if not out and project.characters:
+        legacy = (project.characters[0].training.trigger_token or "").strip()
+        if legacy:
+            out[project.characters[0].slug] = legacy
+    return out
+
+
 def _prepend_trigger(sidecar_text: str, trigger: str) -> str:
     """Return a new sidecar with ``trigger, `` prepended to line 1.
 
@@ -1285,9 +1327,12 @@ def build_safetensors_provenance_metadata(
         "neme_anima_rank": str(_run_toml_rank(run_toml) or cfg.rank),
         "neme_anima_caption_mode": cfg.caption_mode,
     }
-    trigger = (cfg.trigger_token or "").strip()
-    if trigger:
-        out["neme_anima_trigger_token"] = trigger
+    # Triggers live on the characters now; ``cfg.trigger_token`` is the
+    # pre-character field and is empty for anything set in the current UI.
+    triggers = character_triggers(project)
+    if triggers:
+        out["neme_anima_trigger_token"] = ", ".join(triggers.values())
+        out["neme_anima_trigger_tokens"] = json.dumps(triggers)
     if run_toml is not None:
         out["neme_anima_run_toml_sha256"] = _file_sha256(run_toml) or ""
     if dataset_toml is not None:
@@ -1297,9 +1342,7 @@ def build_safetensors_provenance_metadata(
     try:
         from neme_anima.kohya_metadata import build_kohya_metadata
 
-        out.update(build_kohya_metadata(
-            run_dir, checkpoint_dir, kept_dir=project.kept_dir,
-        ))
+        out.update(build_kohya_metadata(run_dir, checkpoint_dir, project=project))
     except Exception:  # noqa: BLE001
         logging.getLogger(__name__).exception("kohya metadata failed for %s", checkpoint_dir)
     return out

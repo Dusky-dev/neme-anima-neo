@@ -31,7 +31,11 @@ Tag counts come from (in order of preference):
 2. ``<run>/dataset/`` — the run's staged dataset as it is NOW. Old runs have
    no snapshot; their staged sidecars are symlinks to the project's kept
    ``.txt`` files, so they reflect any caption edits made since.
-3. The project's current kept frames.
+   If dataset.toml's absolute paths are dead (the project folder moved),
+   its directories are looked up by name under ``<run>/dataset``.
+3. The project's current kept frames, put through the same caption rewrite
+   staging does (core-tag pruning, the owning character's trigger) and, for
+   multi-character projects, split per character like the staged dataset.
 
 The first time a fallback is used, its result is saved as the run's snapshot
 (with its source), so a backfilled LoRA keeps the same counts on every later
@@ -47,16 +51,56 @@ import tomllib
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from neme_anima.tag import split_sidecar
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from neme_anima.storage.project import Project
+
 SNAPSHOT_NAME = "tag_frequency.json"
+# Version 1 backfills counted kept captions without the trigger; those are
+# recomputed. Run-start snapshots of any version are kept as they are.
+SNAPSHOT_VERSION = 2
 _IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp")
 
 SOURCE_SNAPSHOT = "run-start snapshot"
 SOURCE_STAGED = "staged dataset at tagging time (captions may have changed since the run)"
 SOURCE_KEPT = "project kept frames at tagging time (captions may have changed since the run)"
+
+
+def _images(directory: Path) -> list[Path]:
+    """Trainable images in ``directory``; broken symlinks are skipped."""
+    if not directory.is_dir():
+        return []
+    return [
+        img for img in sorted(directory.iterdir())
+        if img.suffix.lower() in _IMAGE_EXTS
+        and not img.stem.endswith("_crop")
+        and img.is_file()
+    ]
+
+
+def _count(
+    images: list[Path], transform: Callable[[str, str], str] | None = None,
+) -> tuple[int, dict[str, int]]:
+    freq: Counter[str] = Counter()
+    for img in images:
+        txt = img.with_suffix(".txt")
+        try:
+            text = txt.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if transform is not None:
+            text = transform(img.stem, text)
+        tag_line, _description = split_sidecar(text)
+        for tag in tag_line.split(","):
+            tag = tag.strip()
+            if tag:
+                freq[tag.lower()] += 1
+    return len(images), dict(freq)
 
 
 def count_dir(directory: Path) -> tuple[int, dict[str, int]]:
@@ -66,26 +110,7 @@ def count_dir(directory: Path) -> tuple[int, dict[str, int]]:
     is the sidecar's first line — the second line is the optional LLM
     description, which isn't a tag list.
     """
-    freq: Counter[str] = Counter()
-    img_count = 0
-    if not directory.is_dir():
-        return 0, {}
-    for img in sorted(directory.iterdir()):
-        if img.suffix.lower() not in _IMAGE_EXTS or img.stem.endswith("_crop"):
-            continue
-        if not img.is_file():  # broken symlink
-            continue
-        img_count += 1
-        txt = img.with_suffix(".txt")
-        try:
-            tag_line, _description = split_sidecar(txt.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError):
-            continue
-        for tag in tag_line.split(","):
-            tag = tag.strip()
-            if tag:
-                freq[tag.lower()] += 1
-    return img_count, dict(freq)
+    return _count(_images(directory))
 
 
 def _load_toml(path: Path) -> dict:
@@ -115,15 +140,24 @@ def _dataset_dirs(run_dir: Path) -> list[tuple[Path, float]]:
     return out
 
 
-def _dir_key(path: Path, used: set[str]) -> str:
+def _dir_key(path: Path | str, used: set[str]) -> str:
     # kohya keys by the directory's basename and de-duplicates with " (2)".
-    base = path.name or "dataset"
+    base = (path if isinstance(path, str) else path.name) or "dataset"
     key, i = base, 2
     while key in used:
         key = f"{base} ({i})"
         i += 1
     used.add(key)
     return key
+
+
+def _relocate(run_dir: Path, path: Path) -> Path:
+    """dataset.toml paths are absolute. After the project folder moved they
+    are dead; the same directory is still under ``<run>/dataset``."""
+    if path.is_dir():
+        return path
+    staged = run_dir / "dataset"
+    return staged if path.name == "dataset" else staged / path.name
 
 
 def _collect(dirs: list[tuple[Path, float]]) -> dict[str, dict[str, Any]]:
@@ -152,11 +186,46 @@ def snapshot_tag_frequency(run_dir: Path) -> Path | None:
     return _write_snapshot(run_dir, dirs, SOURCE_SNAPSHOT)
 
 
+def _collect_kept(
+    run_dir: Path, kept_dir: Path, project: Project | None,
+) -> dict[str, dict[str, Any]]:
+    """Tag counts from the project's kept frames, as staging would rewrite
+    and group them. Repeats come from the run's dataset.toml when it names
+    the same group, else 1."""
+    images = _images(Path(kept_dir))
+    if not images:
+        return {}
+    if project is None:
+        img_count, freq = _count(images)
+        return {"kept": {"n_repeats": 1, "img_count": img_count, "tags": freq}}
+
+    from neme_anima import training as training_lib
+
+    transform = training_lib.staged_caption_transform(project)
+    if len(project.characters) <= 1:
+        groups = {"kept": images}
+    else:
+        owners = training_lib.frame_owner_map(project)
+        groups = {}
+        for img in images:
+            groups.setdefault(owners.get(img.stem, "unsorted"), []).append(img)
+    repeats_by_name = {p.name: r for p, r in _dataset_dirs(run_dir)}
+    out: dict[str, dict[str, Any]] = {}
+    used: set[str] = set()
+    for name, group in sorted(groups.items()):
+        img_count, freq = _count(group, transform)
+        out[_dir_key(name, used)] = {
+            "n_repeats": repeats_by_name.get(name, 1),
+            "img_count": img_count, "tags": freq,
+        }
+    return out
+
+
 def _write_snapshot(run_dir: Path, dirs: dict, source: str) -> Path:
     target = run_dir / SNAPSHOT_NAME
     tmp = target.with_name(target.name + ".tmp")
     tmp.write_text(json.dumps({
-        "version": 1,
+        "version": SNAPSHOT_VERSION,
         "created_at": datetime.now(UTC).isoformat(),
         "source": source,
         "dirs": dirs,
@@ -175,26 +244,35 @@ def _read_snapshot(run_dir: Path) -> tuple[dict[str, dict[str, Any]], str] | Non
     dirs = raw.get("dirs")
     if not isinstance(dirs, dict) or not dirs:
         return None
-    return dirs, str(raw.get("source") or SOURCE_SNAPSHOT)
+    source = str(raw.get("source") or SOURCE_SNAPSHOT)
+    version = raw.get("version")
+    if source != SOURCE_SNAPSHOT and (not isinstance(version, int) or version < 2):
+        return None  # an old backfill that missed the trigger: redo it
+    return dirs, source
 
 
 def tag_frequency_for_run(
-    run_dir: Path, *, kept_dir: Path | None = None,
+    run_dir: Path, *, project: Project | None = None, kept_dir: Path | None = None,
 ) -> tuple[dict[str, dict[str, Any]], str | None]:
     """``(dirs, source)`` — see the module docstring for the fallback order.
-    ``({}, None)`` when no captions can be found anywhere."""
+    ``({}, None)`` when no captions can be found anywhere. Pass ``project``
+    so the kept-frames fallback adds triggers and prunes core tags."""
     run_dir = Path(run_dir)
+    if kept_dir is None and project is not None:
+        kept_dir = project.kept_dir
     snap = _read_snapshot(run_dir)
     if snap:
         return snap
     found: tuple[dict, str] | None = None
-    staged = _collect(_dataset_dirs(run_dir))
+    staged = _collect([
+        (_relocate(run_dir, path), repeats) for path, repeats in _dataset_dirs(run_dir)
+    ])
     if not staged and (run_dir / "dataset").is_dir():
         staged = _collect([(run_dir / "dataset", 1)])
     if staged:
         found = (staged, SOURCE_STAGED)
     elif kept_dir is not None:
-        kept = _collect([(Path(kept_dir), 1)])
+        kept = _collect_kept(run_dir, Path(kept_dir), project)
         if kept:
             found = (kept, SOURCE_KEPT)
     if found is None:
@@ -214,7 +292,8 @@ _EPOCH_RE = re.compile(r"^epoch(\d+)$")
 
 
 def build_kohya_metadata(
-    run_dir: Path, checkpoint_dir: Path, *, kept_dir: Path | None = None,
+    run_dir: Path, checkpoint_dir: Path, *,
+    project: Project | None = None, kept_dir: Path | None = None,
 ) -> dict[str, str]:
     """All ``ss_*`` keys we can state truthfully for this checkpoint."""
     run_dir = Path(run_dir)
@@ -250,7 +329,7 @@ def build_kohya_metadata(
     if m:
         put("ss_epoch", int(m.group(1)))
 
-    dirs, source = tag_frequency_for_run(run_dir, kept_dir=kept_dir)
+    dirs, source = tag_frequency_for_run(run_dir, project=project, kept_dir=kept_dir)
     if dirs:
         out["ss_tag_frequency"] = json.dumps({k: v["tags"] for k, v in dirs.items()})
         out["ss_dataset_dirs"] = json.dumps({

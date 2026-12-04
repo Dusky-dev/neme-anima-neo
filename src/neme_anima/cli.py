@@ -235,7 +235,7 @@ def project_tag_loras(
         console.print(f"[red]error:[/red] {e}")
         raise typer.Exit(code=2) from e
     sources = {
-        d.name: tag_frequency_for_run(d, kept_dir=p.kept_dir)[1] for d in run_dirs
+        d.name: tag_frequency_for_run(d, project=p)[1] for d in run_dirs
     }
     no_tags = sorted(name for name, src in sources.items() if src is None)
     for name in no_tags:

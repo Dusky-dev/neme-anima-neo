@@ -234,3 +234,117 @@ def test_provenance_includes_kohya_keys_after_snapshot(tmp_path):
     md = _meta(weights)
     assert json.loads(md["ss_tag_frequency"]) == {"dataset": {"1girl": 1, "solo": 1}}
     assert md["neme_anima_project_slug"] == p.slug
+
+
+# ---- trigger word ---------------------------------------------------------
+
+
+def _trigger_project(tmp_path: Path, *, multi: bool = False) -> Project:
+    p = Project.create(tmp_path / "p", name="p")
+    p.characters[0].trigger_token = "kanade"
+    if multi:
+        p.add_character(name="Sora", slug="sora")
+        p.characters[1].trigger_token = "sora_tk"
+    p.save()
+    _frame(p, "ep1__a", "1girl, solo")
+    if multi:
+        _frame(p, "ep1__s", "1boy", slug="sora")
+    return p
+
+
+def test_run_start_snapshot_counts_trigger(tmp_path):
+    p = _trigger_project(tmp_path)
+    run = _stage_run(p)
+    km.snapshot_tag_frequency(run)
+    md = km.build_kohya_metadata(run, run / "epoch1", project=p)
+    assert json.loads(md["ss_tag_frequency"]) == {
+        "dataset": {"kanade": 1, "1girl": 1, "solo": 1},
+    }
+
+
+def test_kept_fallback_applies_trigger_and_core_tag_pruning(tmp_path):
+    p = _trigger_project(tmp_path)
+    p.characters[0].core_tags = ["solo"]
+    p.characters[0].core_tags_enabled = True
+    p.save()
+    run = p.training_runs_dir / "old"
+    run.mkdir(parents=True)  # nothing staged anymore
+    dirs, source = km.tag_frequency_for_run(run, project=p)
+    assert source == km.SOURCE_KEPT
+    assert dirs["kept"]["tags"] == {"kanade": 1, "1girl": 1}
+
+
+def test_moved_multi_character_run_remaps_staged_subdirs(tmp_path):
+    p = _trigger_project(tmp_path, multi=True)
+    run = _stage_run(p)
+    (tmp_path / "p").rename(tmp_path / "moved")  # dataset.toml paths now dead
+    moved = Project.load(tmp_path / "moved")
+    run = moved.training_runs_dir / run.name
+    dirs, source = km.tag_frequency_for_run(run, project=moved)
+    # Staged images are absolute symlinks into the old path → dangle; the
+    # kept fallback must still split per character and add each trigger.
+    assert set(dirs) == {"default", "sora"}
+    assert dirs["default"]["tags"]["kanade"] == 1
+    assert dirs["sora"]["tags"] == {"sora_tk": 1, "1boy": 1}
+
+
+def test_moved_multi_character_run_with_copied_files_uses_staged(tmp_path, monkeypatch):
+    # Filesystems without symlinks get copies: the staged dir survives a move.
+    import shutil
+    monkeypatch.setattr(training_lib, "_link_or_copy", lambda s, d: shutil.copy2(s, d))
+    p = _trigger_project(tmp_path, multi=True)
+    run = _stage_run(p)
+    (tmp_path / "p").rename(tmp_path / "moved")
+    moved = Project.load(tmp_path / "moved")
+    run = moved.training_runs_dir / run.name
+    dirs, source = km.tag_frequency_for_run(run, project=moved)
+    assert source == km.SOURCE_STAGED
+    assert dirs["sora"]["tags"] == {"sora_tk": 1, "1boy": 1}
+
+
+def test_old_backfill_snapshot_is_recomputed(tmp_path):
+    p = _trigger_project(tmp_path)
+    run = p.training_runs_dir / "old"
+    run.mkdir(parents=True)
+    # What the previous version froze: kept captions without the trigger.
+    (run / km.SNAPSHOT_NAME).write_text(json.dumps({
+        "version": 1, "source": km.SOURCE_KEPT,
+        "dirs": {"kept": {"n_repeats": 1, "img_count": 1,
+                          "tags": {"1girl": 1, "solo": 1}}},
+    }))
+    dirs, _ = km.tag_frequency_for_run(run, project=p)
+    assert dirs["kept"]["tags"]["kanade"] == 1
+    # A genuine run-start snapshot is never recomputed.
+    (run / km.SNAPSHOT_NAME).write_text(json.dumps({
+        "version": 1, "source": km.SOURCE_SNAPSHOT,
+        "dirs": {"dataset": {"n_repeats": 1, "img_count": 1, "tags": {"x": 1}}},
+    }))
+    assert km.tag_frequency_for_run(run, project=p)[0]["dataset"]["tags"] == {"x": 1}
+
+
+def test_provenance_trigger_comes_from_characters(tmp_path):
+    p = _trigger_project(tmp_path, multi=True)
+    run = _stage_run(p)
+    km.snapshot_tag_frequency(run)
+    weights = run / "epoch1" / "adapter_model.safetensors"
+    _tiny_safetensors(weights)
+    # Re-tagging overwrites keys written by an older version.
+    training_lib.tag_safetensors_metadata(weights, {"ss_tag_frequency": "{}"})
+    assert training_lib.tag_run_safetensors(p, run)
+    md = _meta(weights)
+    assert md["neme_anima_trigger_token"] == "kanade, sora_tk"
+    assert json.loads(md["neme_anima_trigger_tokens"]) == {
+        "default": "kanade", "sora": "sora_tk",
+    }
+    assert json.loads(md["ss_tag_frequency"])["sora"]["sora_tk"] == 1
+
+
+def test_legacy_training_trigger_is_lifted_to_character(tmp_path):
+    p = Project.create(tmp_path / "p", name="p")
+    data = json.loads((p.root / "project.json").read_text())
+    for c in data.get("characters", []):
+        c["trigger_token"] = ""
+        c.setdefault("training", {})["trigger_token"] = "oldtk"
+    data.get("training", {}).pop("trigger_token", None)
+    (p.root / "project.json").write_text(json.dumps(data))
+    assert Project.load(p.root).characters[0].trigger_token == "oldtk"
