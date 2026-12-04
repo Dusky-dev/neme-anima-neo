@@ -61,8 +61,8 @@ if TYPE_CHECKING:
     from neme_anima.storage.project import Project
 
 SNAPSHOT_NAME = "tag_frequency.json"
-# Version 1 backfills counted kept captions without the trigger; those are
-# recomputed. Run-start snapshots of any version are kept as they are.
+# Version 1 kept-frames backfills counted captions without the trigger and
+# are recomputed once. Every other snapshot stays frozen.
 SNAPSHOT_VERSION = 2
 _IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp")
 
@@ -246,8 +246,10 @@ def _read_snapshot(run_dir: Path) -> tuple[dict[str, dict[str, Any]], str] | Non
         return None
     source = str(raw.get("source") or SOURCE_SNAPSHOT)
     version = raw.get("version")
-    if source != SOURCE_SNAPSHOT and (not isinstance(version, int) or version < 2):
-        return None  # an old backfill that missed the trigger: redo it
+    if source == SOURCE_KEPT and (not isinstance(version, int) or version < 2):
+        # A version-1 kept-frames backfill counted captions without the
+        # trigger: redo it. Staged-dataset backfills already had it.
+        return None
     return dirs, source
 
 

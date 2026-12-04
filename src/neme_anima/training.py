@@ -577,19 +577,12 @@ def frame_owner_map(project: Project) -> dict[str, str]:
 
 
 def character_triggers(project: Project) -> dict[str, str]:
-    """``{character_slug: trigger}`` for characters with a trigger. A legacy
-    project-level ``training.trigger_token`` is used when no character has
-    one (older project.json files)."""
-    out = {
+    """``{character_slug: trigger}`` for characters with a trigger."""
+    return {
         c.slug: c.trigger_token.strip()
         for c in project.characters
         if c.trigger_token.strip()
     }
-    if not out and project.characters:
-        legacy = (project.characters[0].training.trigger_token or "").strip()
-        if legacy:
-            out[project.characters[0].slug] = legacy
-    return out
 
 
 def _prepend_trigger(sidecar_text: str, trigger: str) -> str:
