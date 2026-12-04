@@ -244,7 +244,7 @@
         class="px-3 py-1.5 text-xs rounded bg-ink-800 hover:bg-ink-700 text-slate-300 border border-ink-700 btn-disabled"
       >Discard</button>
       <button
-        type="button" onclick={save} disabled={saving || !dirty}
+        type="button" onclick={save} disabled={saving || (!dirty && !resp.file_problem)}
         class="px-4 py-1.5 text-xs rounded gradient-accent text-white btn-disabled"
       >{saving ? "Saving…" : "Apply"}</button>
     </div>

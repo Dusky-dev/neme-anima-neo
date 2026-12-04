@@ -36,24 +36,43 @@
   let pathDraft = $state<Record<PathField, string>>({
     diffusion_pipe_dir: "", dit_path: "", vae_path: "", llm_path: "",
   });
+  const PATH_KEYS: PathField[] = ["diffusion_pipe_dir", "dit_path", "vae_path", "llm_path"];
   let pathDirty = $state<Record<PathField, boolean>>({
     diffusion_pipe_dir: false, dit_path: false, vae_path: false, llm_path: false,
   });
 
   // Seed the path drafts/checks from the loaded config the first time it's
   // available, and whenever the active project's config identity changes.
+  // `cfg` is the saved config plus staged edits, so this re-runs on every
+  // staged edit. The server's path checks describe the *saved* paths: use
+  // them only for paths with no staged value, and re-check a staged path
+  // whose value changed here (a ↺ reset) rather than by typing.
   $effect(() => {
     const c = cfg; // dependency
-    pathDraft = {
-      diffusion_pipe_dir: c.diffusion_pipe_dir,
-      dit_path: c.dit_path,
-      vae_path: c.vae_path,
-      llm_path: c.llm_path,
-    };
-    pathDirty = { diffusion_pipe_dir: false, dit_path: false, vae_path: false, llm_path: false };
-    const pc = trainingStore.configResp?.path_checks;
-    if (pc) pathChecks = { ...untrack(() => pathChecks), ...pc };
+    const staged = trainingStore.staged;
+    untrack(() => {
+      const pc = trainingStore.configResp?.path_checks;
+      for (const f of PATH_KEYS) {
+        if (pathDirty[f]) continue; // mid-typing: leave it alone
+        const v = c[f];
+        const changed = pathDraft[f] !== v;
+        pathDraft[f] = v;
+        if (f in staged) {
+          if (changed) void recheck(f, v);
+        } else if (pc?.[f]) {
+          pathChecks[f] = pc[f];
+        }
+      }
+    });
   });
+
+  async function recheck(field: PathField, value: string) {
+    try {
+      pathChecks[field] = await trainingStore.checkPath(field, value);
+    } catch (e) {
+      pathChecks[field] = { path: value, exists: false, is_file: false, is_dir: false, error: String(e) };
+    }
+  }
 
   onDestroy(() => {
     for (const t of Object.values(debounceTimers)) if (t) clearTimeout(t);
@@ -76,12 +95,13 @@
     }, 300);
   }
 
-  async function commitPath(field: PathField) {
+  function commitPath(field: PathField) {
     if (!pathDirty[field]) return;
-    await trainingStore.stage({ [field]: pathDraft[field] } as Partial<TrainingConfig>);
     pathDirty = { ...pathDirty, [field]: false };
+    trainingStore.stage({ [field]: pathDraft[field] } as Partial<TrainingConfig>);
+    // Staging a value equal to the saved one un-stages it: show the saved check.
     const pc = trainingStore.configResp?.path_checks;
-    if (pc) pathChecks = { ...pathChecks, ...pc };
+    if (!(field in trainingStore.staged) && pc?.[field]) pathChecks = { ...pathChecks, [field]: pc[field] };
   }
 
   async function patchField<K extends keyof TrainingConfig>(key: K, value: TrainingConfig[K]) {

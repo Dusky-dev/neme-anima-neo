@@ -365,3 +365,14 @@ def test_version1_staged_backfill_stays_frozen(tmp_path):
         "version": 1, "source": km.SOURCE_STAGED, "dirs": frozen,
     }))
     assert km.tag_frequency_for_run(run, project=p) == (frozen, km.SOURCE_STAGED)
+
+
+def test_stale_backfill_kept_when_nothing_to_recompute(tmp_path):
+    p = Project.create(tmp_path / "p", name="p")  # no frames left at all
+    run = p.training_runs_dir / "old"
+    run.mkdir(parents=True)
+    stale = {"kept": {"n_repeats": 1, "img_count": 1, "tags": {"1girl": 1}}}
+    (run / km.SNAPSHOT_NAME).write_text(json.dumps({
+        "version": 1, "source": km.SOURCE_KEPT, "dirs": stale,
+    }))
+    assert km.tag_frequency_for_run(run, project=p) == (stale, km.SOURCE_KEPT)

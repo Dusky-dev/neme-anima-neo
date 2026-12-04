@@ -234,7 +234,9 @@ def _write_snapshot(run_dir: Path, dirs: dict, source: str) -> Path:
     return target
 
 
-def _read_snapshot(run_dir: Path) -> tuple[dict[str, dict[str, Any]], str] | None:
+def _read_snapshot(
+    run_dir: Path, *, allow_stale: bool = False,
+) -> tuple[dict[str, dict[str, Any]], str] | None:
     try:
         raw = json.loads((run_dir / SNAPSHOT_NAME).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, UnicodeDecodeError):
@@ -246,7 +248,9 @@ def _read_snapshot(run_dir: Path) -> tuple[dict[str, dict[str, Any]], str] | Non
         return None
     source = str(raw.get("source") or SOURCE_SNAPSHOT)
     version = raw.get("version")
-    if source == SOURCE_KEPT and (not isinstance(version, int) or version < 2):
+    if not allow_stale and source == SOURCE_KEPT and (
+        not isinstance(version, int) or version < 2
+    ):
         # A version-1 kept-frames backfill counted captions without the
         # trigger: redo it. Staged-dataset backfills already had it.
         return None
@@ -278,7 +282,8 @@ def tag_frequency_for_run(
         if kept:
             found = (kept, SOURCE_KEPT)
     if found is None:
-        return {}, None
+        # A stale backfill we meant to redo is still better than nothing.
+        return _read_snapshot(run_dir, allow_stale=True) or ({}, None)
     # Freeze the backfill: once a LoRA has been given these counts, later
     # caption edits (or a re-extract) must not quietly change them on the
     # next export or tag-loras. Best effort; a read-only run dir is fine.

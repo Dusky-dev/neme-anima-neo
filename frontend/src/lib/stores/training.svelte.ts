@@ -56,6 +56,7 @@ class TrainingStore {
     try {
       this.configResp = await api.patchTrainingConfig(this.slug, $state.snapshot(this.staged));
       this.staged = {};
+      this.error = null;
       return true;
     } catch (e) {
       this.error = String(e);

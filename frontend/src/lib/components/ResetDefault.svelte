@@ -23,7 +23,8 @@
   function reset(e: Event) {
     e.preventDefault();
     e.stopPropagation();
-    if (def) onreset(structuredClone(def.value));
+    // def comes from $state: arrays are proxies, which structuredClone rejects.
+    if (def) onreset($state.snapshot(def.value));
   }
 </script>
 
