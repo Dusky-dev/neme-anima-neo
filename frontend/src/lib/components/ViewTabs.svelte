@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { unsaved } from "$lib/stores/unsaved.svelte";
   import { viewStore } from "$lib/stores/view.svelte";
 
   const tabs: { key: typeof viewStore.tab; label: string }[] = [
@@ -16,7 +17,7 @@
         {viewStore.tab === t.key
           ? 'bg-ink-700 text-white'
           : 'text-slate-400 hover:text-slate-200'}"
-      onclick={() => (viewStore.tab = t.key)}
+      onclick={() => { if (viewStore.tab !== t.key) unsaved.leave(() => { viewStore.tab = t.key; }); }}
     >
       {t.label}
     </button>

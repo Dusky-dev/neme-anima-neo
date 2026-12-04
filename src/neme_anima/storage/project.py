@@ -428,14 +428,17 @@ class Project:
                     for f in fields(TrainingConfig())
                     if f.name in training_raw
                 })
+                # Projects from before per-character triggers kept it in
+                # training.trigger_token, which staging never reads. Move it
+                # (and clear the old field so clearing the trigger sticks).
+                legacy_trigger = (training.trigger_token or "").strip()
+                training.trigger_token = ""
                 chars.append(Character(
                     slug=str(raw.get("slug") or DEFAULT_CHARACTER_SLUG),
                     name=str(raw.get("name") or raw.get("slug") or "Character"),
                     refs=[RefImage(**r) for r in raw.get("refs", [])],
-                    # Projects from before per-character triggers kept it
-                    # in training.trigger_token, which staging never reads.
                     trigger_token=str(
-                        raw.get("trigger_token") or training.trigger_token or "",
+                        raw.get("trigger_token") or legacy_trigger,
                     ).strip(),
                     training=training,
                     # Core-tag fields default-tolerantly so a project saved
@@ -456,11 +459,13 @@ class Project:
             for f in fields(TrainingConfig())
             if f.name in old_training
         })
+        legacy_trigger = (training.trigger_token or "").strip()
+        training.trigger_token = ""
         return [Character(
             slug=DEFAULT_CHARACTER_SLUG,
             name=str(data.get("name") or "default"),
             refs=[RefImage(**r) for r in data.get("refs", [])],
-            trigger_token=(training.trigger_token or "").strip(),
+            trigger_token=legacy_trigger,
             training=training,
         )]
 

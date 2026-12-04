@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { trainingStore } from "$lib/stores/training.svelte";
+  import TrainingReset from "./TrainingReset.svelte";
   import { parsePromptLines } from "$lib/trainingSamples";
   import type { TrainingConfig } from "$lib/types";
 
@@ -28,7 +29,7 @@
   });
 
   async function patchField<K extends keyof TrainingConfig>(key: K, value: TrainingConfig[K]) {
-    await trainingStore.patch({ [key]: value } as Partial<TrainingConfig>);
+    await trainingStore.stage({ [key]: value } as Partial<TrainingConfig>);
   }
 
   function commitPrompts() {
@@ -65,6 +66,7 @@
       <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
         <span>prompts (one per line)</span>
         <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+        <TrainingReset field="sample_prompts" />
       </span>
       <textarea
         rows="3"
@@ -76,7 +78,7 @@
       ></textarea>
     </label>
     <label class="block" title="Negative prompt shared by every sample (optional).">
-      <span class="text-[10px] uppercase tracking-wide text-slate-500">negative prompt</span>
+      <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500"><span>negative prompt</span><TrainingReset field="sample_negative_prompt" /></span>
       <textarea
         rows="2"
         bind:value={negativeDraft}
@@ -94,6 +96,7 @@
         <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
           <span>every N epochs</span>
           <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="sample_every_n_epochs" />
         </span>
         <input
           type="number" min="1" step="1" value={cfg.sample_every_n_epochs}
@@ -114,7 +117,7 @@
           class="mt-0.5"
         />
         <span class="text-slate-300">
-          Defer sampling to end of run
+          Defer sampling to end of run <TrainingReset field="sample_defer_to_end" />
           <span class="block text-[10px] text-slate-500">for low-VRAM setups — no GPU sharing with the trainer</span>
         </span>
       </label>
@@ -125,7 +128,7 @@
       </summary>
       <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mt-3">
         <label class="block">
-          <span class="text-[10px] uppercase tracking-wide text-slate-500">steps</span>
+          <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500"><span>steps</span><TrainingReset field="sample_steps" /></span>
           <input
             type="number" min="1" step="1" value={cfg.sample_steps}
             onchange={(e) => patchField("sample_steps", num(e))}
@@ -133,7 +136,7 @@
           />
         </label>
         <label class="block">
-          <span class="text-[10px] uppercase tracking-wide text-slate-500">sampler</span>
+          <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500"><span>sampler</span><TrainingReset field="sample_sampler" /></span>
           <select
             value={cfg.sample_sampler}
             onchange={(e) => patchField("sample_sampler", (e.target as HTMLSelectElement).value)}
@@ -143,7 +146,7 @@
           </select>
         </label>
         <label class="block">
-          <span class="text-[10px] uppercase tracking-wide text-slate-500">scheduler</span>
+          <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500"><span>scheduler</span><TrainingReset field="sample_scheduler" /></span>
           <select
             value={cfg.sample_scheduler}
             onchange={(e) => patchField("sample_scheduler", (e.target as HTMLSelectElement).value)}
@@ -153,7 +156,7 @@
           </select>
         </label>
         <label class="block">
-          <span class="text-[10px] uppercase tracking-wide text-slate-500">cfg</span>
+          <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500"><span>cfg</span><TrainingReset field="sample_cfg" /></span>
           <input
             type="number" min="0" step="0.1" value={cfg.sample_cfg}
             onchange={(e) => patchField("sample_cfg", num(e))}
@@ -161,7 +164,7 @@
           />
         </label>
         <label class="block">
-          <span class="text-[10px] uppercase tracking-wide text-slate-500">width</span>
+          <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500"><span>width</span><TrainingReset field="sample_width" /></span>
           <input
             type="number" min="256" max="2048" step="16" value={cfg.sample_width}
             onchange={(e) => patchField("sample_width", num(e))}
@@ -169,7 +172,7 @@
           />
         </label>
         <label class="block">
-          <span class="text-[10px] uppercase tracking-wide text-slate-500">height</span>
+          <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500"><span>height</span><TrainingReset field="sample_height" /></span>
           <input
             type="number" min="256" max="2048" step="16" value={cfg.sample_height}
             onchange={(e) => patchField("sample_height", num(e))}
@@ -177,7 +180,7 @@
           />
         </label>
         <label class="block" title="Fixed seed so each epoch's images are directly comparable.">
-          <span class="text-[10px] uppercase tracking-wide text-slate-500">seed</span>
+          <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500"><span>seed</span><TrainingReset field="sample_seed" /></span>
           <input
             type="number" min="0" step="1" value={cfg.sample_seed}
             onchange={(e) => patchField("sample_seed", num(e))}

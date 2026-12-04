@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
   import { trainingStore } from "$lib/stores/training.svelte";
+  import TrainingReset from "./TrainingReset.svelte";
   import type { TrainingConfig, TrainingPathCheck } from "$lib/types";
   import TrainingSamplesPanel from "./TrainingSamplesPanel.svelte";
   import {
@@ -35,24 +36,43 @@
   let pathDraft = $state<Record<PathField, string>>({
     diffusion_pipe_dir: "", dit_path: "", vae_path: "", llm_path: "",
   });
+  const PATH_KEYS: PathField[] = ["diffusion_pipe_dir", "dit_path", "vae_path", "llm_path"];
   let pathDirty = $state<Record<PathField, boolean>>({
     diffusion_pipe_dir: false, dit_path: false, vae_path: false, llm_path: false,
   });
 
   // Seed the path drafts/checks from the loaded config the first time it's
   // available, and whenever the active project's config identity changes.
+  // `cfg` is the saved config plus staged edits, so this re-runs on every
+  // staged edit. The server's path checks describe the *saved* paths: use
+  // them only for paths with no staged value, and re-check a staged path
+  // whose value changed here (a ↺ reset) rather than by typing.
   $effect(() => {
     const c = cfg; // dependency
-    pathDraft = {
-      diffusion_pipe_dir: c.diffusion_pipe_dir,
-      dit_path: c.dit_path,
-      vae_path: c.vae_path,
-      llm_path: c.llm_path,
-    };
-    pathDirty = { diffusion_pipe_dir: false, dit_path: false, vae_path: false, llm_path: false };
-    const pc = trainingStore.configResp?.path_checks;
-    if (pc) pathChecks = { ...untrack(() => pathChecks), ...pc };
+    const staged = trainingStore.staged;
+    untrack(() => {
+      const pc = trainingStore.configResp?.path_checks;
+      for (const f of PATH_KEYS) {
+        if (pathDirty[f]) continue; // mid-typing: leave it alone
+        const v = c[f];
+        const changed = pathDraft[f] !== v;
+        pathDraft[f] = v;
+        if (f in staged) {
+          if (changed) void recheck(f, v);
+        } else if (pc?.[f]) {
+          pathChecks[f] = pc[f];
+        }
+      }
+    });
   });
+
+  async function recheck(field: PathField, value: string) {
+    try {
+      pathChecks[field] = await trainingStore.checkPath(field, value);
+    } catch (e) {
+      pathChecks[field] = { path: value, exists: false, is_file: false, is_dir: false, error: String(e) };
+    }
+  }
 
   onDestroy(() => {
     for (const t of Object.values(debounceTimers)) if (t) clearTimeout(t);
@@ -75,26 +95,27 @@
     }, 300);
   }
 
-  async function commitPath(field: PathField) {
+  function commitPath(field: PathField) {
     if (!pathDirty[field]) return;
-    await trainingStore.patch({ [field]: pathDraft[field] } as Partial<TrainingConfig>);
     pathDirty = { ...pathDirty, [field]: false };
+    trainingStore.stage({ [field]: pathDraft[field] } as Partial<TrainingConfig>);
+    // Staging a value equal to the saved one un-stages it: show the saved check.
     const pc = trainingStore.configResp?.path_checks;
-    if (pc) pathChecks = { ...pathChecks, ...pc };
+    if (!(field in trainingStore.staged) && pc?.[field]) pathChecks = { ...pathChecks, [field]: pc[field] };
   }
 
   async function patchField<K extends keyof TrainingConfig>(key: K, value: TrainingConfig[K]) {
-    await trainingStore.patch({ [key]: value } as Partial<TrainingConfig>);
+    await trainingStore.stage({ [key]: value } as Partial<TrainingConfig>);
   }
 
   function applyPreset(preset: string) {
     const overrides = PRESETS[preset];
     if (!overrides) return;
-    trainingStore.patch({ ...overrides, preset } as Partial<TrainingConfig>);
+    trainingStore.stage({ ...overrides, preset } as Partial<TrainingConfig>);
   }
 
   function pickResolutionPreset(values: number[]) {
-    trainingStore.patch({ resolutions: values });
+    trainingStore.stage({ resolutions: values });
   }
 
   function isLowVramActive(c: TrainingConfig | null): boolean {
@@ -112,7 +133,7 @@
 
   function toggleLowVram() {
     const patch = isLowVramActive(cfg) ? LOW_VRAM_RESET : LOW_VRAM_PROFILE;
-    trainingStore.patch(patch as Partial<TrainingConfig>);
+    trainingStore.stage(patch as Partial<TrainingConfig>);
   }
 
   function pathBadge(check: TrainingPathCheck | null): { ok: boolean; text: string } {
@@ -143,6 +164,7 @@
                 <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
                   <span>{f.label}</span>
                   <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+                  <TrainingReset field={f.key} />
                 </span>
                 <span class="text-[10px] {badge.ok ? 'text-emerald-400' : 'text-red-400'}">
                   {badge.ok ? "✓" : "✗"} {badge.text}
@@ -168,6 +190,7 @@
             Default: <code class="text-slate-400">deepspeed --num_gpus=1 train.py --deepspeed --config &lcub;config&rcub;</code>.
             Override only if you need a custom launcher or wrapper script. Use <code class="text-slate-400">&lcub;config&rcub;</code> as a placeholder for the run TOML path.
           </p>
+          <div class="flex justify-end"><TrainingReset field="launcher_override" /></div>
           <input
             value={cfg.launcher_override}
             onchange={(e) => patchField("launcher_override", (e.target as HTMLInputElement).value)}
@@ -224,6 +247,7 @@
             <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
               <span>rank</span>
               <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="rank" />
             </span>
             <input
               type="number" min="1" step="1" value={cfg.rank}
@@ -238,6 +262,7 @@
             <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
               <span>alpha (kohya only)</span>
               <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="alpha" />
             </span>
             <input
               type="number" min="1" step="1" value={cfg.alpha}
@@ -252,6 +277,7 @@
             <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
               <span>learning_rate</span>
               <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="learning_rate" />
             </span>
             <input
               type="number" step="any" value={cfg.learning_rate}
@@ -266,6 +292,7 @@
             <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
               <span>weight_decay</span>
               <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="weight_decay" />
             </span>
             <input
               type="number" step="any" value={cfg.weight_decay}
@@ -280,6 +307,7 @@
             <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
               <span>eps</span>
               <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="eps" />
             </span>
             <input
               type="number" step="any" value={cfg.eps}
@@ -294,6 +322,7 @@
             <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
               <span>warmup_steps</span>
               <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="warmup_steps" />
             </span>
             <input
               type="number" min="0" step="1" value={cfg.warmup_steps}
@@ -308,6 +337,7 @@
             <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
               <span>gradient_clipping</span>
               <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="gradient_clipping" />
             </span>
             <input
               type="number" step="any" value={cfg.gradient_clipping}
@@ -322,6 +352,7 @@
             <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
               <span>betas (β₁,β₂)</span>
               <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="optimizer_betas" />
             </span>
             <input
               value={cfg.optimizer_betas.join(",")}
@@ -347,6 +378,7 @@
             <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
               <span>micro_batch_size</span>
               <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="micro_batch_size" />
             </span>
             <input
               type="number" min="1" step="1" value={cfg.micro_batch_size}
@@ -361,6 +393,7 @@
             <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
               <span>grad_accum_steps</span>
               <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="gradient_accumulation_steps" />
             </span>
             <input
               type="number" min="1" step="1" value={cfg.gradient_accumulation_steps}
@@ -386,6 +419,7 @@
           <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
             <span>resolution buckets</span>
             <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+            <TrainingReset field="resolutions" />
           </span>
           <div class="flex flex-wrap gap-1 mt-1">
             {#each RESOLUTION_PRESETS as p (p.key)}
@@ -412,6 +446,7 @@
             <span class="flex items-center gap-1 text-slate-300">
               <span>enable_ar_bucket</span>
               <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="enable_ar_bucket" />
             </span>
           </label>
           <label
@@ -421,6 +456,7 @@
             <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
               <span>min_ar</span>
               <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="min_ar" />
             </span>
             <input
               type="number" step="any" value={cfg.min_ar}
@@ -435,6 +471,7 @@
             <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
               <span>max_ar</span>
               <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="max_ar" />
             </span>
             <input
               type="number" step="any" value={cfg.max_ar}
@@ -449,6 +486,7 @@
             <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
               <span>num_ar_buckets</span>
               <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="num_ar_buckets" />
             </span>
             <input
               type="number" min="1" step="1" value={cfg.num_ar_buckets}
@@ -470,6 +508,7 @@
             <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
               <span>epochs</span>
               <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="epochs" />
             </span>
             <input
               type="number" min="1" step="1" value={cfg.epochs}
@@ -484,6 +523,7 @@
             <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
               <span>eval_every_n_epochs</span>
               <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="eval_every_n_epochs" />
             </span>
             <input
               type="number" min="1" step="1" value={cfg.eval_every_n_epochs}
@@ -498,6 +538,7 @@
             <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
               <span>save_every_n_epochs</span>
               <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="save_every_n_epochs" />
             </span>
             <input
               type="number" min="1" step="1" value={cfg.save_every_n_epochs}
@@ -512,6 +553,7 @@
             <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
               <span>sigmoid_scale</span>
               <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="sigmoid_scale" />
             </span>
             <input
               type="number" step="any" value={cfg.sigmoid_scale}
@@ -526,6 +568,7 @@
             <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
               <span>llm_adapter_lr (keep at 0)</span>
               <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="llm_adapter_lr" />
             </span>
             <input
               type="number" step="any" value={cfg.llm_adapter_lr}
@@ -552,6 +595,7 @@
             <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
               <span>caption_mode</span>
               <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="caption_mode" />
             </span>
             <select
               value={cfg.caption_mode}
@@ -570,6 +614,7 @@
             <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
               <span>tag_dropout %</span>
               <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="tag_dropout_pct" />
             </span>
             <input
               type="number" min="0" max="100" step="1" value={cfg.tag_dropout_pct}
@@ -605,6 +650,7 @@
           <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
             <span>keep last N checkpoints (0 = keep all)</span>
             <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="keep_last_n_checkpoints" />
           </span>
           <input
             type="number" min="0" step="1" value={cfg.keep_last_n_checkpoints}
@@ -624,6 +670,7 @@
           <span class="flex items-center gap-1 text-[10px] uppercase tracking-wide text-slate-500">
             <span>resume snapshot every N minutes (0 = off)</span>
             <span aria-hidden="true" class="text-slate-600 cursor-help">ⓘ</span>
+              <TrainingReset field="checkpoint_every_n_minutes" />
           </span>
           <input
             type="number" min="0" step="1" value={cfg.checkpoint_every_n_minutes}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { unsaved } from "$lib/stores/unsaved.svelte";
   import { projectsStore } from "$lib/stores/projects.svelte";
 
   // Delete modal is intentionally mounted in App.svelte, not here — the
@@ -29,8 +30,9 @@
     return projectsStore.active?.slug === slug;
   }
 
-  async function selectProject(slug: string) {
-    await projectsStore.load(slug);
+  function selectProject(slug: string) {
+    if (projectsStore.active?.slug === slug) return;
+    unsaved.leave(() => projectsStore.load(slug));
   }
 </script>
 

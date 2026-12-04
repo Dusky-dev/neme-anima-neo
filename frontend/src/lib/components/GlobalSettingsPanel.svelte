@@ -5,6 +5,9 @@
   import type { GlobalSettings, GlobalSettingsResponse } from "$lib/types";
   import { toasts } from "$lib/stores/toasts.svelte";
   import { THRESHOLD_SECTIONS } from "$lib/thresholdSections";
+  import { defaultsStore } from "$lib/stores/defaults.svelte";
+  import { unsaved } from "$lib/stores/unsaved.svelte";
+  import { onDestroy } from "svelte";
 
   // Defaults copied into every project created from now on. Every field is
   // optional: empty / "built-in" = not set, and the project gets the
@@ -50,7 +53,23 @@
     }
     th["tag.exclude_tags"] = fmt(r.settings.thresholds.tag?.exclude_tags);
     thresholdText = th;
+    defaultsStore.set(r);
+    baseline = payloadKey();
   }
+
+  // "Unsaved" = the payload a save would send differs from the loaded one.
+  // A half-typed, unparseable number counts as unsaved.
+  let baseline = $state("");
+  function payloadKey(): string {
+    try { return JSON.stringify(buildPayload()); } catch { return "invalid"; }
+  }
+  let dirty = $derived(!!resp && payloadKey() !== baseline);
+  onDestroy(unsaved.register({
+    label: "global defaults",
+    dirty: () => dirty,
+    save: async () => { await save(); return errors.length === 0; },
+    discard: () => { if (resp) adopt($state.snapshot(resp) as GlobalSettingsResponse); },
+  }));
 
   onMount(async () => {
     adopt(await api.getGlobalSettings());
@@ -219,10 +238,15 @@
       <button type="button" onclick={resetAll} class="text-xs text-slate-500 hover:text-slate-300">
         Reset to built-in
       </button>
+      {#if dirty}<span class="text-xs text-amber-400">unapplied changes</span>{/if}
       <button
-        type="button" onclick={save} disabled={saving}
-        class="px-4 py-1.5 text-xs rounded gradient-accent text-white disabled:opacity-50"
-      >{saving ? "Saving…" : "Save"}</button>
+        type="button" onclick={() => resp && adopt($state.snapshot(resp) as GlobalSettingsResponse)} disabled={!dirty || saving}
+        class="px-3 py-1.5 text-xs rounded bg-ink-800 hover:bg-ink-700 text-slate-300 border border-ink-700 btn-disabled"
+      >Discard</button>
+      <button
+        type="button" onclick={save} disabled={saving || (!dirty && !resp.file_problem)}
+        class="px-4 py-1.5 text-xs rounded gradient-accent text-white btn-disabled"
+      >{saving ? "Saving…" : "Apply"}</button>
     </div>
   </div>
   <p class="text-xs text-slate-500 mb-4">

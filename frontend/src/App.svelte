@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { unsaved } from "$lib/stores/unsaved.svelte";
+  import UnsavedChangesDialog from "$lib/components/UnsavedChangesDialog.svelte";
   import { onMount, onDestroy } from "svelte";
   import * as api from "$lib/api";
   import { projectsStore } from "$lib/stores/projects.svelte";
@@ -67,6 +69,12 @@
     if (!req) return;
     frameOverwriteRequest = null;
     req.resolve(confirmed);
+  }
+
+  // Closing or reloading the page with unapplied settings: the browser's
+  // own "leave site?" prompt (it can't offer Save).
+  function onBeforeUnload(e: BeforeUnloadEvent) {
+    if (unsaved.dirty) e.preventDefault();
   }
 
   onMount(async () => {
@@ -187,10 +195,13 @@
   }
 </script>
 
+<svelte:window onbeforeunload={onBeforeUnload} />
+<UnsavedChangesDialog />
+
 <div class="min-h-screen bg-ink-950 text-slate-100">
   <TopStrip
     onopenRegex={() => (regexOpen = true)}
-    onopenCreate={() => (createOpen = true)}
+    onopenCreate={() => unsaved.leave(() => { createOpen = true; })}
     onopenDelete={() => (deleteProjectOpen = true)}
   />
   <main class="px-4 pb-12">
