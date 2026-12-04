@@ -7,6 +7,9 @@
   import TrainingRunBrowser from "./TrainingRunBrowser.svelte";
   import TrainingDatasetPreview from "./TrainingDatasetPreview.svelte";
   import TrainingIdentityPanel from "./TrainingIdentityPanel.svelte";
+  import { defaultsStore } from "$lib/stores/defaults.svelte";
+  import { unsaved } from "$lib/stores/unsaved.svelte";
+  import { onDestroy, onMount } from "svelte";
 
   // Sub-tab state. Persisted on the component, not the store, since the
   // user's choice is per-session.
@@ -14,6 +17,40 @@
   let subtab = $state<SubTab>("run");
 
   let cfg = $derived(trainingStore.configResp?.config ?? null);
+  // What the Settings sub-tab shows: the saved config plus unapplied edits.
+  let editCfg = $derived(trainingStore.config);
+  let dirty = $derived(trainingStore.dirty);
+  let applying = $state(false);
+
+  onMount(() => { void defaultsStore.ensure(); });
+  onDestroy(unsaved.register({
+    label: "training settings",
+    dirty: () => trainingStore.dirty,
+    save: async () => {
+      const ok = await trainingStore.apply();
+      if (!ok) toasts.error(`Saving training settings failed: ${trainingStore.error}`);
+      return ok;
+    },
+    discard: () => trainingStore.discard(),
+  }));
+
+  async function apply() {
+    applying = true;
+    try {
+      if (!(await trainingStore.apply())) {
+        toasts.error(`Saving training settings failed: ${trainingStore.error}`);
+      }
+    } finally {
+      applying = false;
+    }
+  }
+
+  /** Leaving the Settings sub-tab with unapplied edits asks first. */
+  function goSubtab(next: SubTab) {
+    if (next === subtab) return;
+    if (subtab === "settings") unsaved.leave(() => { subtab = next; });
+    else subtab = next;
+  }
   let problems = $derived(trainingStore.configResp?.problems ?? []);
   let status = $derived(trainingStore.status);
   let runs = $derived(trainingStore.runs);
@@ -44,7 +81,10 @@
   );
 
   let busy = $state(false);
-  async function doStart() {
+  function doStart() {
+    unsaved.leave(startNow);
+  }
+  async function startNow() {
     busy = true;
     try { await trainingStore.start(); }
     catch (e) { toasts.error(`Start failed: ${e}`); }
@@ -56,7 +96,10 @@
     catch (e) { toasts.error(`Stop failed: ${e}`); }
     finally { busy = false; }
   }
-  async function continueRun(runName?: string) {
+  function continueRun(runName?: string) {
+    unsaved.leave(() => continueNow(runName));
+  }
+  async function continueNow(runName?: string) {
     busy = true;
     try {
       await trainingStore.resume(runName ? { run_dir_name: runName } : {});
@@ -129,12 +172,12 @@
       {#each [{ k: "run", label: "Run" }, { k: "dataset", label: "Dataset" }, { k: "identity", label: "Identity" }, { k: "settings", label: "Settings" }] as t}
         <button
           type="button"
-          onclick={() => (subtab = t.k as SubTab)}
+          onclick={() => goSubtab(t.k as SubTab)}
           class="px-4 py-2 text-xs font-medium border-b-2 -mb-px transition-colors
             {subtab === t.k
               ? 'border-accent-500 text-slate-100'
               : 'border-transparent text-slate-500 hover:text-slate-300'}"
-        >{t.label}{t.k === "settings" && problems.length > 0 ? ` (${problems.length})` : ""}</button>
+        >{t.label}{t.k === "settings" && problems.length > 0 ? ` (${problems.length})` : ""}{t.k === "settings" && dirty ? " •" : ""}</button>
       {/each}
     </div>
 
@@ -146,14 +189,33 @@
         {isRunning}
         {busy}
         oncontinue={(name) => continueRun(name)}
-        onopensettings={() => (subtab = "settings")}
+        onopensettings={() => goSubtab("settings")}
       />
     {:else if subtab === "dataset"}
       <TrainingDatasetPreview />
     {:else if subtab === "identity"}
       <TrainingIdentityPanel />
     {:else if subtab === "settings"}
-      <TrainingConfigPanel {cfg} onopenidentity={() => (subtab = "identity")} />
+      <div class="sticky top-0 z-10 flex items-center justify-end gap-2 mb-3 py-2 bg-ink-950/90 backdrop-blur-sm">
+        <span class="text-xs mr-auto {dirty ? 'text-amber-400' : 'text-slate-500'}">
+          {dirty
+            ? `${Object.keys(trainingStore.staged).length} unapplied change${Object.keys(trainingStore.staged).length === 1 ? "" : "s"}`
+            : "All changes applied. ↺ resets a field to the default a new project would get."}
+        </span>
+        <button
+          type="button"
+          onclick={() => trainingStore.discard()}
+          disabled={!dirty || applying}
+          class="px-3 py-1.5 text-xs rounded bg-ink-800 hover:bg-ink-700 text-slate-300 border border-ink-700 btn-disabled"
+        >Discard</button>
+        <button
+          type="button"
+          onclick={apply}
+          disabled={!dirty || applying}
+          class="px-4 py-1.5 text-xs rounded gradient-accent text-white btn-disabled"
+        >{applying ? "Applying…" : "Apply"}</button>
+      </div>
+      <TrainingConfigPanel cfg={editCfg ?? cfg} onopenidentity={() => goSubtab("identity")} />
     {/if}
   {/if}
 </div>

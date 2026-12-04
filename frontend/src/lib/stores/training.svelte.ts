@@ -1,4 +1,5 @@
 import * as api from "$lib/api";
+import { sameValue } from "$lib/sameValue";
 import type {
   ServerEvent, TrainingConfig, TrainingConfigResponse, TrainingLogLine,
   TrainingRun, TrainingStatus, TrainingDatasetPreview, TrainingPathCheck,
@@ -24,8 +25,51 @@ class TrainingStore {
   // owns incoming WebSocket events.
   slug = $state<string | null>(null);
 
+  /** Settings edits not yet applied (Training → Settings has an Apply
+   *  button). Keys equal to the saved value are dropped, so an edit that
+   *  is put back is no longer "unsaved". */
+  staged = $state<Partial<TrainingConfig>>({});
+
+  /** The saved config with staged edits on top — what the Settings panel
+   *  shows. Starting a run always uses the saved config. */
+  get config(): TrainingConfig | null {
+    const c = this.configResp?.config;
+    return c ? ({ ...c, ...this.staged } as TrainingConfig) : null;
+  }
+
+  get dirty(): boolean {
+    return Object.keys(this.staged).length > 0;
+  }
+
+  stage(body: Partial<TrainingConfig>) {
+    const saved = this.configResp?.config;
+    const next: Record<string, unknown> = { ...this.staged };
+    for (const [k, v] of Object.entries(body)) {
+      if (saved && sameValue((saved as unknown as Record<string, unknown>)[k], v)) delete next[k];
+      else next[k] = v;
+    }
+    this.staged = next as Partial<TrainingConfig>;
+  }
+
+  async apply(): Promise<boolean> {
+    if (!this.slug || !this.dirty) return true;
+    try {
+      this.configResp = await api.patchTrainingConfig(this.slug, $state.snapshot(this.staged));
+      this.staged = {};
+      return true;
+    } catch (e) {
+      this.error = String(e);
+      return false;
+    }
+  }
+
+  discard() {
+    this.staged = {};
+  }
+
   async setProject(slug: string) {
     this.slug = slug;
+    this.staged = {};
     this.error = null;
     this.loading = true;
     try {
