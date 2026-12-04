@@ -1,4 +1,4 @@
-# Neme-Anima
+# Neme-Anima Neo
 
 A three-step character LoRA builder:
 
@@ -9,6 +9,40 @@ A three-step character LoRA builder:
 The extractor and tagger are model-agnostic and produce output sized for kohya-ss / OneTrainer / sd-scripts on SDXL-class anime models (Pony, Illustrious, NoobAI, vanilla SDXL). The trainer targets Anima.
 
 <p align="center"><img src="docs/chie.png" alt="Result with a Chie LoRA applied to Anima" width="50%"></p>
+
+## What this fork adds
+
+Neme-Anima Neo is a fork of [negaga53/neme-anima](https://github.com/negaga53/neme-anima). On top of upstream it adds:
+
+- **Batch extraction with crash recovery.** `extract --batch` / **Process all** runs each stage across every video (detect all → identify + dedup all → tag all), so only one model is on the GPU at a time. After a crash, Ctrl+C or power cut, `--resume` / **Resume batch** continues where it stopped. See [CLI](#cli) and [Sources](#sources).
+- **Duplicates across videos.** Finds the same shot kept from several episodes (OP/ED, recaps, reused animation) and keeps the best copy. Use `dedup-videos`, the Sources tab scan, or turn on automatic cross-video dedup. See [CLI](#cli).
+- **Global defaults for new projects.** Training settings, trainer paths, thresholds, workflow toggles and LLM caption settings. See [Settings](#settings).
+- **Per-setting reset, Apply and an unsaved-changes prompt.** Every setting that differs from the default gets a ↺ icon. Edits are staged until you press **Apply**, and leaving with unapplied changes asks whether to save or discard them. See [Settings](#settings).
+- **kohya-ss `ss_*` metadata in LoRA files** (`ss_tag_frequency`, dataset info, hyperparameters, trigger words), with `tag-loras` to backfill LoRAs trained before this existed. See [Training](#training).
+- **Everything inside the checkout.** Projects, state, diffusion-pipe and weights live in the repo folder instead of your home directory. `migrate-dirs` moves an existing install. See below.
+- **Runs next to upstream.** Projects made in upstream neme-anima show up here, and its own state is left alone.
+
+### Where files go
+
+Everything stays inside the checkout (all four folders are gitignored — so `git clean -x`, or deleting the checkout, deletes your projects and weights too):
+
+| Folder | What | Override |
+|---|---|---|
+| `.neme-anima/` | project registry, global defaults, tag list | `NEME_STATE_DIR` |
+| `projects/` | default folder for new projects | the folder typed when creating one |
+| `diffusion-pipe/` | the trainer clone and its venv | `DIFFUSION_PIPE_DIR` (installer) |
+| `models/` | the three Anima training weights | `MODELS_DIR` (installer) |
+
+**Running next to upstream neme-anima (or upgrading from a version that used `~/.neme-anima`, `~/neme-projects`, `~/diffusion-pipe` and `~/.cache/neme-anima/models`):** `~/.neme-anima` is never moved or changed, so the other app keeps working. This checkout copies its global defaults and tag list once, and every time it lists projects it imports the ones it hasn't seen yet from `~/.neme-anima`'s project list and from `~/neme-projects/` and `<repo>/projects/` — so a project made in either app shows up here (both apps can open the same project folder, just not at the same time). A project you remove here isn't imported again. The other three folders keep working where they are; to move them in, stop the UI and run
+
+```sh
+uv run neme-anima migrate-dirs        # shows what would move
+uv run neme-anima migrate-dirs --yes  # moves them and rewrites every path that points at them
+```
+
+**Don't run it while you still use upstream neme-anima** (it warns when `~/.neme-anima` exists): that app's own settings keep the old paths, so it would show moved projects as missing and its training wouldn't find diffusion-pipe or the weights. It never overwrites an existing folder, leaves a folder that is a symlink (e.g. to another disk) where it is, and rewrites the project registry, the global defaults, each project's trainer paths, each training run's `run.toml`/`dataset.toml` and dataset links, and the diffusion-pipe venv's scripts.
+
+The detection/tagging models that `imgutils` downloads still go to the shared HuggingFace cache (`~/.cache/huggingface/hub/`); set `HF_HOME` to keep those elsewhere.
 
 ## Pipeline
 
@@ -44,8 +78,8 @@ For the trainer:
 ## One-click install and run
 
 ```sh
-git clone https://github.com/negaga53/neme-anima.git
-cd neme-anima
+git clone https://github.com/Dusky-dev/neme-anima-neo.git
+cd neme-anima-neo
 bash install_and_run.sh
 ```
 
@@ -237,38 +271,16 @@ extraction thresholds, workflow toggles and LLM caption settings (not the API
 key). Existing projects keep their own values. Every setting a project
 changed from the default shows a ↺ icon that resets just that setting to the
 global default (or the built-in one when no global default is set), so an
-older project can be brought in line one setting at a time.
-
-Settings edits (project settings, training settings, global defaults) are
-staged until you press **Apply**; **Discard** drops them. Leaving with
-unapplied changes (switching tab or project, starting a training run, closing
-the page) asks whether to save or discard them. The defaults live in
+older project can be brought in line one setting at a time. The defaults live in
 `$NEME_STATE_DIR/training-defaults.json` (default `<repo>/.neme-anima/`), the same
 file the installer writes the trainer paths into. `neme-anima settings show`
 prints it.
 
+Settings edits (project settings, training settings, global defaults) are
+staged until you press **Apply**; **Discard** drops them. Leaving with
+unapplied changes (switching tab or project, starting a training run, closing
+the page) asks whether to save or discard them.
+
 Per-project threshold overrides (frame stride, identification distance, crop padding, etc.).
 
 Project state lives in the project folder. Server-side files live in `<repo>/.neme-anima/` (or `$NEME_STATE_DIR`): `db.sqlite` (project registry) and `training-defaults.json` (global defaults).
-
-### Where files go
-
-Everything stays inside the checkout (all four folders are gitignored — so `git clean -x`, or deleting the checkout, deletes your projects and weights too):
-
-| Folder | What | Override |
-|---|---|---|
-| `.neme-anima/` | project registry, global defaults, tag list | `NEME_STATE_DIR` |
-| `projects/` | default folder for new projects | the folder typed when creating one |
-| `diffusion-pipe/` | the trainer clone and its venv | `DIFFUSION_PIPE_DIR` (installer) |
-| `models/` | the three Anima training weights | `MODELS_DIR` (installer) |
-
-**Running next to upstream neme-anima (or upgrading from a version that used `~/.neme-anima`, `~/neme-projects`, `~/diffusion-pipe` and `~/.cache/neme-anima/models`):** `~/.neme-anima` is never moved or changed, so the other app keeps working. This checkout copies its global defaults and tag list once, and every time it lists projects it imports the ones it hasn't seen yet from `~/.neme-anima`'s project list and from `~/neme-projects/` and `<repo>/projects/` — so a project made in either app shows up here (both apps can open the same project folder, just not at the same time). A project you remove here isn't imported again. The other three folders keep working where they are; to move them in, stop the UI and run
-
-```sh
-uv run neme-anima migrate-dirs        # shows what would move
-uv run neme-anima migrate-dirs --yes  # moves them and rewrites every path that points at them
-```
-
-**Don't run it while you still use upstream neme-anima** (it warns when `~/.neme-anima` exists): that app's own settings keep the old paths, so it would show moved projects as missing and its training wouldn't find diffusion-pipe or the weights. It never overwrites an existing folder, leaves a folder that is a symlink (e.g. to another disk) where it is, and rewrites the project registry, the global defaults, each project's trainer paths, each training run's `run.toml`/`dataset.toml` and dataset links, and the diffusion-pipe venv's scripts.
-
-The detection/tagging models that `imgutils` downloads still go to the shared HuggingFace cache (`~/.cache/huggingface/hub/`); set `HF_HOME` to keep those elsewhere.
