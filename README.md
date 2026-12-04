@@ -222,15 +222,27 @@ uv run neme-anima project tag-loras projects/megumin
 
 Old runs have no start-time snapshot, so their counts come from the run's
 staged dataset, or failing that the project's kept frames, as they are now.
-`neme_anima_tag_frequency_source` in the metadata says which was used.
+Kept-frame counts get the same rewrite as staging (trigger word added,
+core tags pruned, split per character), and a project folder that has moved
+since the run is still found. Re-running `tag-loras` recomputes counts an
+older version backfilled without the trigger.
+`neme_anima_tag_frequency_source` in the metadata says which was used, and
+`neme_anima_trigger_tokens` lists each character's trigger word.
 
 ### Settings
 
 **Global defaults** (Settings → Global defaults) are copied into every project
 created from then on: training settings, trainer paths, detection and
 extraction thresholds, workflow toggles and LLM caption settings (not the API
-key). Existing projects keep their own values. A project's **Reset** buttons
-return to these defaults. The defaults live in
+key). Existing projects keep their own values. Every setting a project
+changed from the default shows a ↺ icon that resets just that setting to the
+global default (or the built-in one when no global default is set), so an
+older project can be brought in line one setting at a time.
+
+Settings edits (project settings, training settings, global defaults) are
+staged until you press **Apply**; **Discard** drops them. Leaving with
+unapplied changes (switching tab or project, starting a training run, closing
+the page) asks whether to save or discard them. The defaults live in
 `$NEME_STATE_DIR/training-defaults.json` (default `<repo>/.neme-anima/`), the same
 file the installer writes the trainer paths into. `neme-anima settings show`
 prints it.
