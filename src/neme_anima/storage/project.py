@@ -432,7 +432,11 @@ class Project:
                     slug=str(raw.get("slug") or DEFAULT_CHARACTER_SLUG),
                     name=str(raw.get("name") or raw.get("slug") or "Character"),
                     refs=[RefImage(**r) for r in raw.get("refs", [])],
-                    trigger_token=str(raw.get("trigger_token") or ""),
+                    # Projects from before per-character triggers kept it
+                    # in training.trigger_token, which staging never reads.
+                    trigger_token=str(
+                        raw.get("trigger_token") or training.trigger_token or "",
+                    ).strip(),
                     training=training,
                     # Core-tag fields default-tolerantly so a project saved
                     # before this change loads with sane defaults rather
@@ -456,6 +460,7 @@ class Project:
             slug=DEFAULT_CHARACTER_SLUG,
             name=str(data.get("name") or "default"),
             refs=[RefImage(**r) for r in data.get("refs", [])],
+            trigger_token=(training.trigger_token or "").strip(),
             training=training,
         )]
 
