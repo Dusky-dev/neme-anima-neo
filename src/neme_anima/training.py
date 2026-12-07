@@ -204,9 +204,10 @@ def _missing_torch_packages_problem(dp: Path, missing: list[str]) -> str:
     """The message (with a fix command) for torch packages the venv lacks.
 
     diffusion-pipe imports torchvision and torchaudio but leaves them out of
-    its requirements.txt. Both must match the installed torch build: newer
-    torchaudio wheels don't declare their torch dependency, so an unpinned
-    install pulls one that can't load against the torch already there.
+    its requirements.txt. Both must match the installed torch, which must
+    stay put. torchaudio's version matched torch's up to 2.11 and has had no
+    release since (2.11.x works with newer torch), so ``torchaudio<=<torch
+    version>`` picks the right build for old and new torch alike.
     """
     names = ", ".join(missing)
     if "torch" in missing:
@@ -219,7 +220,7 @@ def _missing_torch_packages_problem(dp: Path, missing: list[str]) -> str:
         "v=$(.venv/bin/python -c 'import torch; print(torch.__version__)')"
     )
     pkgs = " ".join(
-        '"torchaudio==${v%%+*}"' if name == "torchaudio" else name
+        '"torchaudio<=${v%%+*}"' if name == "torchaudio" else name
         for name in missing
     )
     return (
