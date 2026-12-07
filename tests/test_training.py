@@ -137,8 +137,17 @@ def _dp_with_probe(tmp_path: Path, probe_output: str) -> Path:
     return dp_dir
 
 
+def test_python_problem_ignores_torchaudio_when_checkout_never_imports_it(tmp_path: Path):
+    dp_dir = _dp_with_probe(tmp_path, "3.12\\nmissing:torchaudio\\n")
+    (dp_dir / "models").mkdir()
+    (dp_dir / "models" / "base.py").write_text("import torch\n")
+    assert training._diffusion_pipe_python_problem(str(dp_dir)) is None
+
+
 def test_python_problem_reports_missing_torchaudio_with_pinned_fix(tmp_path: Path):
     dp_dir = _dp_with_probe(tmp_path, "3.12\\nmissing:torchaudio\\n")
+    (dp_dir / "models").mkdir()
+    (dp_dir / "models" / "base.py").write_text("import torchaudio\n")
     problem = training._diffusion_pipe_python_problem(str(dp_dir))
     assert problem is not None
     assert "missing torchaudio" in problem

@@ -16,7 +16,8 @@ Neme-Anima Neo is a fork of [negaga53/neme-anima](https://github.com/negaga53/ne
 
 - **Batch extraction with crash recovery.** `extract --batch` / **Process all** runs each stage across every video (detect all → identify + dedup all → tag all), so only one model is on the GPU at a time. After a crash, Ctrl+C or power cut, `--resume` / **Resume batch** continues where it stopped. See [CLI](#cli) and [Sources](#sources).
 - **Duplicates across videos.** Finds the same shot kept from several episodes (OP/ED, recaps, reused animation) and keeps the best copy. Use `dedup-videos`, the Sources tab scan, or turn on automatic cross-video dedup. See [CLI](#cli).
-- **Global defaults for new projects.** Training settings, trainer paths, thresholds, workflow toggles and LLM caption settings. See [Settings](#settings).
+- **Global defaults for new projects.** Training settings, trainer paths, thresholds, workflow toggles and LLM caption settings. The style and character presets each have their own defaults. See [Settings](#settings).
+- **One LoRA per character.** In a project with several characters, train all of them into one LoRA or pick a single character to train on its own. See [Training](#training).
 - **Per-setting reset, Apply and an unsaved-changes prompt.** Every setting that differs from the default gets a ↺ icon. Edits are staged until you press **Apply**, and leaving with unapplied changes asks whether to save or discard them. See [Settings](#settings).
 - **kohya-ss `ss_*` metadata in LoRA files** (`ss_tag_frequency`, dataset info, hyperparameters, trigger words), with `tag-loras` to backfill LoRAs trained before this existed. See [Training](#training).
 - **Everything inside the checkout.** Projects, state, diffusion-pipe and weights live in the repo folder instead of your home directory. `migrate-dirs` moves an existing install. See below.
@@ -251,6 +252,14 @@ After a `git pull` in that folder, also run `git submodule update --init --recur
 
 Then in the Settings tab, point `diffusion_pipe_dir` at that clone and set the Anima DiT, Qwen VAE, and Qwen 3 0.6B text encoder paths (separate download on Huggingface).
 
+**One character or all of them.** When a project has more than one
+character, a picker next to **Start training** chooses what to train. **All
+characters (one LoRA)** trains every character, each behind its own trigger.
+**<name> only** trains a LoRA of just that character: its frames and its
+trigger. The run records its character, so **Continue** keeps training the
+same one. The run list shows the character, and the exported file name
+includes it. Training settings are shared by every run in the project.
+
 **LoRA metadata.** When a run finishes, and on export, each LoRA `.safetensors`
 gets kohya-ss style `ss_*` metadata that LoRA browsers read. This includes
 `ss_tag_frequency` (tag counts of the captions the run trained on, recorded
@@ -279,7 +288,13 @@ extraction thresholds, workflow toggles and LLM caption settings (not the API
 key). Existing projects keep their own values. Every setting a project
 changed from the default shows a ↺ icon that resets just that setting to the
 global default (or the built-in one when no global default is set), so an
-older project can be brought in line one setting at a time. The defaults live in
+older project can be brought in line one setting at a time. The training
+fields are grouped under the same headings as Training → Settings. Learning
+rate, gradient accumulation and epochs belong to the **style** and
+**character** presets: each preset has its own defaults (the "Training
+presets" card), and the preset buttons apply them. A new project starts on
+style. An older defaults file that set one of these for all of training now
+counts for both presets. The defaults live in
 `$NEME_STATE_DIR/training-defaults.json` (default `<repo>/.neme-anima/`), the same
 file the installer writes the trainer paths into. `neme-anima settings show`
 prints it.

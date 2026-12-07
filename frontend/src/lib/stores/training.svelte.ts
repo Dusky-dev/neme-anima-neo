@@ -73,8 +73,9 @@ class TrainingStore {
   }
 
   async setProject(slug: string) {
+    // Keep the picked character when the Training tab is merely re-opened.
+    if (slug !== this.slug) this.target = null;
     this.slug = slug;
-    this.target = null;
     this.staged = {};
     this.error = null;
     this.loading = true;
@@ -83,7 +84,7 @@ class TrainingStore {
         api.getTrainingConfig(slug),
         api.getTrainingStatus(slug),
         api.listTrainingRuns(slug),
-        api.getTrainingDatasetPreview(slug),
+        api.getTrainingDatasetPreview(slug, this.target),
         api.getTrainingLog(slug, 1000),
       ]);
       this.configResp = cfg;

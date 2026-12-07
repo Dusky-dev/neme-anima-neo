@@ -173,9 +173,20 @@ def _diffusion_pipe_python_problem(diffusion_pipe_dir: str) -> str | None:
             "rm -rf .venv && uv venv --python 3.12 && "
             "uv pip install --python .venv/bin/python -r requirements.txt"
         )
+    if "torchaudio" in missing and not _imports_torchaudio(dp):
+        missing.remove("torchaudio")  # an older checkout that never imports it
     if missing:
         return _missing_torch_packages_problem(dp, missing)
     return None
+
+
+def _imports_torchaudio(dp: Path) -> bool:
+    try:
+        return "import torchaudio" in (dp / "models" / "base.py").read_text(
+            encoding="utf-8", errors="replace",
+        )
+    except OSError:
+        return True  # can't tell: keep the warning
 
 
 # Prints the venv's Python version, then a ``missing:`` line naming any torch

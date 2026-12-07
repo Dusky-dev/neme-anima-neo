@@ -16,6 +16,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from neme_anima.server.app import create_app
+from neme_anima import training as training_lib
 from neme_anima.storage.project import Project
 
 
@@ -270,6 +271,26 @@ async def test_export_checkpoint_streams_named_file(app, tmp_path: Path):
         assert meta["neme_anima_checkpoint"] == "epoch20"
         cd = resp.headers["content-disposition"]
         assert "My_Project-epoch20.safetensors" in cd
+
+
+async def test_export_scoped_run_names_character(app, tmp_path: Path):
+    transport = ASGITransport(app=app)
+    project = Project.create(tmp_path / "exp", name="Duo")
+    project.add_character(name="Mio Akiyama")
+    project.save()
+    app.state.registry.register(project)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        run = project.training_runs_dir / "run1"
+        (run / "epoch5").mkdir(parents=True)
+        training_lib.write_run_scope(run, project.characters[1].slug)
+        _write_tiny_safetensors(run / "epoch5" / "adapter_model.safetensors")
+        resp = await client.get(
+            f"/api/projects/{project.slug}/training/runs/run1/checkpoints/epoch5/export"
+        )
+        assert resp.status_code == 200, resp.text
+        assert "Duo-Mio_Akiyama-epoch5.safetensors" in resp.headers["content-disposition"]
+        meta = _read_safetensors_metadata(resp.content)
+        assert meta["neme_anima_character_name"] == "Mio Akiyama"
 
 
 async def test_export_checkpoint_404_when_missing(client, project: Project):
