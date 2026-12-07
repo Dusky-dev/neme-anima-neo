@@ -594,7 +594,7 @@ export const getTrainingLog = (slug: string, tail = 1000) =>
 
 export const startTraining = (
   slug: string,
-  body: { resume_from_checkpoint?: string; run_dir_name?: string } = {},
+  body: { resume_from_checkpoint?: string; run_dir_name?: string; character_slug?: string } = {},
 ) => request<TrainingStatus>(
   `/api/projects/${encodeURIComponent(slug)}/training/start`,
   { method: "POST", body: JSON.stringify(body) },
@@ -650,14 +650,19 @@ export const listTrainingSamples = (slug: string, runName: string) =>
     `/api/projects/${encodeURIComponent(slug)}/training/runs/${encodeURIComponent(runName)}/samples`,
   );
 
-export const getTrainingDatasetPreview = (slug: string) =>
+/** ``character`` limits the preview to that character's frames, as a
+ *  one-character run would see them; omitted = every character. */
+const characterQuery = (character?: string | null) =>
+  character ? `?character=${encodeURIComponent(character)}` : "";
+
+export const getTrainingDatasetPreview = (slug: string, character?: string | null) =>
   request<TrainingDatasetPreview>(
-    `/api/projects/${encodeURIComponent(slug)}/training/dataset-preview`,
+    `/api/projects/${encodeURIComponent(slug)}/training/dataset-preview${characterQuery(character)}`,
   );
 
-export const getTrainingTomlPreview = (slug: string) =>
+export const getTrainingTomlPreview = (slug: string, character?: string | null) =>
   request<TrainingTomlPreview>(
-    `/api/projects/${encodeURIComponent(slug)}/training/run-toml-preview`,
+    `/api/projects/${encodeURIComponent(slug)}/training/run-toml-preview${characterQuery(character)}`,
   );
 
 // ---- global defaults ----

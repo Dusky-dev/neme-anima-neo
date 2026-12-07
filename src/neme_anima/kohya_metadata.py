@@ -202,7 +202,14 @@ def _collect_kept(
     from neme_anima import training as training_lib
 
     transform = training_lib.staged_caption_transform(project)
-    if len(project.characters) <= 1:
+    scope = training_lib.read_run_scope(run_dir)
+    if scope is not None:
+        # A one-character run trained only that character's frames.
+        owners = training_lib.frame_owner_map(project)
+        groups = {"kept": [img for img in images if owners.get(img.stem) == scope]}
+        if not groups["kept"]:
+            return {}
+    elif len(project.characters) <= 1:
         groups = {"kept": images}
     else:
         owners = training_lib.frame_owner_map(project)

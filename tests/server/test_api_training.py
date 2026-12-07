@@ -204,6 +204,36 @@ async def test_run_toml_preview_renders(client, project: Project):
     assert body["launcher_argv"][0] == "deepspeed"
 
 
+async def test_previews_scope_to_character_and_404_unknown(client, project: Project):
+    project.add_character(name="Mio")
+    project.save()
+    base = f"/api/projects/{project.slug}/training"
+    resp = await client.get(f"{base}/run-toml-preview?character=mio")
+    assert resp.status_code == 200
+    assert "Mio (mio) only" in resp.json()["dataset_toml"]
+    assert (await client.get(f"{base}/dataset-preview?character=mio")).status_code == 200
+    assert (await client.get(f"{base}/dataset-preview?character=nope")).status_code == 404
+    assert (await client.get(f"{base}/run-toml-preview?character=nope")).status_code == 404
+
+
+async def test_start_passes_character_slug(client, app, project: Project):
+    calls: list = []
+
+    class RecordingManager:
+        active_slug = None
+
+        async def start(self, project, **kw):
+            calls.append(kw)
+            return {"running": True}
+
+    app.state.training = RecordingManager()
+    resp = await client.post(
+        f"/api/projects/{project.slug}/training/start", json={"character_slug": "mio"},
+    )
+    assert resp.status_code == 202
+    assert calls[0]["character_slug"] == "mio"
+
+
 async def test_runs_list_empty(client, project: Project):
     resp = await client.get(f"/api/projects/{project.slug}/training/runs")
     assert resp.status_code == 200

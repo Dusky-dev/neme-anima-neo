@@ -326,6 +326,9 @@ export interface TrainingRun {
   latest_epoch: number | null;
   /** Diffusion-pipe sub-run-dir name we can resume from, if any. */
   resumable_subdir: string | null;
+  /** The one character this run trains; null = every character in one LoRA. */
+  character_slug: string | null;
+  character_name: string | null;
   total_size_bytes: number;
   modified_at: string;
 }

@@ -98,6 +98,9 @@ class CheckPathBody(BaseModel):
 class StartBody(BaseModel):
     resume_from_checkpoint: str | None = None
     run_dir_name: str | None = None
+    # Train a LoRA of this one character only (new runs; a reused run dir
+    # keeps the scope it was created with). None = every character.
+    character_slug: str | None = None
 
 
 # ----- helpers ---------------------------------------------------------------
@@ -213,6 +216,7 @@ async def start_training(
             project,
             resume_from_checkpoint=body.resume_from_checkpoint,
             run_dir_name=body.run_dir_name,
+            character_slug=body.character_slug or None,
         )
     except RuntimeError as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
@@ -450,6 +454,10 @@ async def export_checkpoint(
     except training_lib.SafetensorsMetadataError as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
     stem = _sanitize_filename(project.name) or project.slug
+    scope = training_lib.read_run_scope(run_dir)
+    if scope is not None:
+        c = project.character_by_slug(scope)
+        stem = f"{stem}-{_sanitize_filename(c.name if c else scope) or scope}"
     download_name = f"{stem}-{ckpt_name}.safetensors"
     return FileResponse(
         path=weights,
@@ -481,13 +489,29 @@ async def delete_run(
 # ----- dataset preview ------------------------------------------------------
 
 
+def _character_or_404(project: Project, character: str | None) -> str | None:
+    if not character:
+        return None
+    if project.character_by_slug(character) is None:
+        raise HTTPException(status_code=404, detail=f"unknown character: {character}")
+    return character
+
+
 @router.get("/{slug}/training/dataset-preview")
-async def dataset_preview(project: Project = Depends(deps.get_project)) -> dict:  # noqa: B008
-    return training_lib.dataset_preview(project, sample_n=5)
+async def dataset_preview(
+    character: str | None = None,
+    project: Project = Depends(deps.get_project),  # noqa: B008
+) -> dict:
+    return training_lib.dataset_preview(
+        project, sample_n=5, character_slug=_character_or_404(project, character),
+    )
 
 
 @router.get("/{slug}/training/run-toml-preview")
-async def run_toml_preview(project: Project = Depends(deps.get_project)) -> dict:  # noqa: B008
+async def run_toml_preview(
+    character: str | None = None,
+    project: Project = Depends(deps.get_project),  # noqa: B008
+) -> dict:
     """Render the dataset.toml + run.toml the trainer would see.
 
     Useful for the user to inspect before clicking Start. We use a synthetic
@@ -496,7 +520,9 @@ async def run_toml_preview(project: Project = Depends(deps.get_project)) -> dict
     fake_run = project.training_runs_dir / "<would-be-created-on-start>"
     fake_dataset = fake_run / "dataset.toml"
     return {
-        "dataset_toml": training_lib.render_dataset_toml(project),
+        "dataset_toml": training_lib.render_dataset_toml(
+            project, character_slug=_character_or_404(project, character),
+        ),
         "run_toml": training_lib.render_run_toml(
             project,
             run_dir=fake_run,

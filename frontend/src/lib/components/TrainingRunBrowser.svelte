@@ -378,6 +378,12 @@
                   >
                     <span class="text-slate-500 text-[10px] w-3">{expanded ? "▼" : "▶"}</span>
                     <span class="font-mono text-slate-200 truncate">{r.name}</span>
+                    {#if r.character_slug}
+                      <span
+                        class="text-[10px] px-1.5 py-0.5 rounded bg-ink-800 text-slate-300 border border-ink-700 shrink-0"
+                        title="This run trains a LoRA of this character only. Continue keeps it that way."
+                      >{r.character_name ?? r.character_slug}</span>
+                    {/if}
                     {#if cur}
                       {@const t = statusTheme(runState.status)}
                       <span class="text-[10px] px-1.5 py-0.5 rounded {t.pill}">{t.label}</span>
