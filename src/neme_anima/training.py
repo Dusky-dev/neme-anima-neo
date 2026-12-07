@@ -173,9 +173,20 @@ def _diffusion_pipe_python_problem(diffusion_pipe_dir: str) -> str | None:
             "rm -rf .venv && uv venv --python 3.12 && "
             "uv pip install --python .venv/bin/python -r requirements.txt"
         )
+    if "torchaudio" in missing and not _imports_torchaudio(dp):
+        missing.remove("torchaudio")  # an older checkout that never imports it
     if missing:
         return _missing_torch_packages_problem(dp, missing)
     return None
+
+
+def _imports_torchaudio(dp: Path) -> bool:
+    try:
+        return "import torchaudio" in (dp / "models" / "base.py").read_text(
+            encoding="utf-8", errors="replace",
+        )
+    except OSError:
+        return True  # can't tell: keep the warning
 
 
 # Prints the venv's Python version, then a ``missing:`` line naming any torch
@@ -321,7 +332,12 @@ def _toml_kv(key: str, value: object) -> str:
     return f"{key} = {_toml_value(value)}"
 
 
-def render_dataset_toml(project: Project, *, dataset_root: Path | None = None) -> str:
+def render_dataset_toml(
+    project: Project,
+    *,
+    dataset_root: Path | None = None,
+    character_slug: str | None = None,
+) -> str:
     """Build the dataset.toml that points diffusion-pipe at the training
     dataset directory.
 
@@ -339,6 +355,10 @@ def render_dataset_toml(project: Project, *, dataset_root: Path | None = None) -
     character's effective balancing multiplier. Single-character projects
     keep a single block pointing at the staging root for backwards
     compatibility.
+
+    ``character_slug`` scopes the run to one character's LoRA: a single
+    block over the staging root (which then holds only that character's
+    frames) with ``num_repeats = 1`` — there is nothing to balance against.
 
     AR bucketing values come from the project's ``TrainingConfig`` so
     ``num_ar_buckets`` and ``min_ar``/``max_ar`` stay in sync with the run
@@ -359,8 +379,17 @@ def render_dataset_toml(project: Project, *, dataset_root: Path | None = None) -
         _toml_kv("num_ar_buckets", cfg.num_ar_buckets),
         "",
     ]
-    multi_character = len(project.characters) > 1
-    if multi_character:
+    multi_character = len(project.characters) > 1 and character_slug is None
+    if character_slug is not None:
+        c = project.character_by_slug(character_slug)
+        lines += [
+            f"# Character: {c.name if c else character_slug} ({character_slug}) only",
+            "[[directory]]",
+            _toml_kv("path", str(Path(root).resolve())),
+            _toml_kv("num_repeats", 1),
+            "",
+        ]
+    elif multi_character:
         # One block per character. Each subdir under ``root`` carries that
         # character's frames; ``num_repeats`` is the balancing multiplier.
         # Characters with zero frames get skipped — emitting an empty
@@ -410,7 +439,9 @@ def render_dataset_toml(project: Project, *, dataset_root: Path | None = None) -
 _IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp")
 
 
-def build_dataset_staging(project: Project, dest: Path) -> dict:
+def build_dataset_staging(
+    project: Project, dest: Path, *, character_slug: str | None = None,
+) -> dict:
     """Materialize the trainer's view of the project as a directory of
     symlinks under ``dest``.
 
@@ -426,6 +457,9 @@ def build_dataset_staging(project: Project, dest: Path) -> dict:
     ``_crop`` images in ``kept_dir`` are skipped as standalone samples;
     they are only used as the link target for their parent. Any legacy
     ``<stem>_crop.txt`` files on disk are ignored.
+
+    ``character_slug`` stages only the frames that character owns, flat
+    under ``dest`` (a one-character LoRA out of a multi-character project).
 
     The destination is wiped and recreated on every call so a re-run picks
     up the latest crop set without dragging stale links forward.
@@ -466,8 +500,11 @@ def build_dataset_staging(project: Project, dest: Path) -> dict:
     # (and tests) remain byte-identical. The owner-of-frame lookup is the
     # same metadata-driven map used by core-tag pruning, just keyed by
     # filename → slug instead of filename → core_tags.
-    multi_character = len(project.characters) > 1
-    owner_map = _build_owner_map(project) if multi_character else {}
+    multi_character = len(project.characters) > 1 and character_slug is None
+    owner_map = (
+        _build_owner_map(project)
+        if multi_character or character_slug is not None else {}
+    )
 
     for img in sorted(kept.iterdir()):
         if not img.is_file():
@@ -477,6 +514,8 @@ def build_dataset_staging(project: Project, dest: Path) -> dict:
         stem = img.stem
         if stem.endswith(CROP_SUFFIX):
             continue  # handled via its parent
+        if character_slug is not None and owner_map.get(stem) != character_slug:
+            continue  # another character's frame (or unowned)
         crop = kept / f"{stem}{CROP_SUFFIX}.png"
         src_img = crop if crop.is_file() else img
         # Choose the per-frame staging directory: a character subdir for
@@ -848,13 +887,17 @@ def render_training_caption(
     return body
 
 
-def dataset_preview(project: Project, *, sample_n: int = 5) -> dict:
+def dataset_preview(
+    project: Project, *, sample_n: int = 5, character_slug: str | None = None,
+) -> dict:
     """Summarize the project's training dataset for the UI.
 
     The ``samples`` block renders each frame's caption with that frame's
     owning character's ``trigger_token`` so multi-character projects show
     per-character previews. Project-level fields (``caption_mode``) come
     from the project-wide config (still ``project.training``).
+    ``character_slug`` limits it to the frames that character owns, as a
+    one-character run would stage them.
     """
     cfg = project.training
     kept = project.kept_dir
@@ -872,13 +915,14 @@ def dataset_preview(project: Project, *, sample_n: int = 5) -> dict:
         and p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")
         and not p.stem.endswith(CROP_SUFFIX)
     )
-    total = len(images)
-    with_tags = 0
-    with_nl = 0
-
     # Resolve each sampled frame to its owning character's trigger. Built
     # once per call (O(metadata_rows + characters)).
     owner_map = _build_owner_map(project)
+    if character_slug is not None:
+        images = [p for p in images if owner_map.get(p.stem) == character_slug]
+    total = len(images)
+    with_tags = 0
+    with_nl = 0
     triggers_by_slug = {
         c.slug: c.trigger_token for c in project.characters
     }
@@ -1375,6 +1419,13 @@ def build_safetensors_provenance_metadata(
     # Triggers live on the characters now; ``cfg.trigger_token`` is the
     # pre-character field and is empty for anything set in the current UI.
     triggers = character_triggers(project)
+    scope = read_run_scope(run_dir)
+    if scope is not None:
+        triggers = {k: v for k, v in triggers.items() if k == scope}
+        out["neme_anima_character_slug"] = scope
+        c = project.character_by_slug(scope)
+        if c is not None:
+            out["neme_anima_character_name"] = c.name
     if triggers:
         out["neme_anima_trigger_token"] = ", ".join(triggers.values())
         out["neme_anima_trigger_tokens"] = json.dumps(triggers)
@@ -1706,6 +1757,28 @@ def read_sample_manifests(run_dir: Path) -> list[dict]:
 
 # ----- run-folder helpers ----------------------------------------------------
 
+# Which character a run trains, written once when the run directory is made.
+# Resume / Continue reads it back so the restaged dataset keeps the run's
+# scope; a run without the file trained every character into one LoRA.
+RUN_SCOPE_FILE = "neme_scope.json"
+
+
+def write_run_scope(run_dir: Path, character_slug: str | None) -> None:
+    (Path(run_dir) / RUN_SCOPE_FILE).write_text(
+        json.dumps({"character_slug": character_slug}) + "\n", encoding="utf-8",
+    )
+
+
+def read_run_scope(run_dir: Path) -> str | None:
+    """The character slug a run is scoped to, or ``None`` for all characters."""
+    try:
+        raw = json.loads((Path(run_dir) / RUN_SCOPE_FILE).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    slug = raw.get("character_slug") if isinstance(raw, dict) else None
+    return slug if isinstance(slug, str) and slug else None
+
+
 
 def new_run_dir(project: Project, *, label: str | None = None) -> Path:
     """Mint a fresh directory under ``training/runs/`` for a new run.
@@ -1748,9 +1821,14 @@ def list_runs(project: Project) -> list[dict]:
             mtime = entry.stat().st_mtime
         except OSError:
             mtime = 0.0
+        scope = read_run_scope(entry)
+        scoped_char = project.character_by_slug(scope) if scope else None
         out.append({
             "name": entry.name,
             "path": str(entry.resolve()),
+            # None = the run trained every character into one LoRA.
+            "character_slug": scope,
+            "character_name": scoped_char.name if scoped_char else scope,
             "checkpoints": len(epoch_cps),
             "latest_checkpoint": epoch_cps[-1].name if epoch_cps else None,
             "latest_epoch": latest_epoch,

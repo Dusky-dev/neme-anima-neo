@@ -80,6 +80,18 @@
       && hasRoomToTrain(resumableRun),
   );
 
+  // Several characters: Start can train one of them on its own (its frames,
+  // its trigger) instead of all of them in one LoRA.
+  let characters = $derived(projectsStore.active?.characters ?? []);
+  let target = $derived(trainingStore.target);
+  let targetName = $derived(
+    target ? (characters.find((c) => c.slug === target)?.name ?? target) : null,
+  );
+  // A character removed while selected falls back to "all".
+  $effect(() => {
+    if (target && !characters.some((c) => c.slug === target)) void trainingStore.setTarget(null);
+  });
+
   let busy = $state(false);
   function doStart() {
     unsaved.leave(startNow);
@@ -151,13 +163,30 @@
                 ? `Already at epoch ${resumableRun?.latest_epoch} / ${cfg?.epochs} — raise 'epochs' in Settings to continue`
                 : (problems[0] ?? "Cannot continue right now")}
         >Continue last</button>
+        {#if characters.length > 1}
+          <select
+            value={target ?? ""}
+            onchange={(e) => void trainingStore.setTarget((e.target as HTMLSelectElement).value || null)}
+            disabled={busy}
+            aria-label="What to train"
+            title="All characters = one LoRA with every character, each behind its own trigger. Picking one trains a LoRA of just that character (its frames and trigger); the training settings are shared."
+            class="px-2 py-1.5 text-xs rounded bg-ink-800 border border-ink-700 text-slate-100 focus:outline-none focus:border-accent-500"
+          >
+            <option value="">All characters (one LoRA)</option>
+            {#each characters as c (c.slug)}
+              <option value={c.slug}>{c.name} only</option>
+            {/each}
+          </select>
+        {/if}
         <button
           type="button"
           onclick={doStart}
           disabled={!canStart || busy}
           class="px-4 py-1.5 text-xs rounded gradient-accent text-white btn-disabled"
-          title={canStart ? "Start a new training run" : (problems[0] ?? "Provide all model paths first")}
-        >{busy ? "Starting…" : "Start training"}</button>
+          title={canStart
+            ? (targetName ? `Start a new run training a LoRA of ${targetName} only` : "Start a new training run")
+            : (problems[0] ?? "Provide all model paths first")}
+        >{busy ? "Starting…" : targetName ? `Train ${targetName}` : "Start training"}</button>
       {/if}
     </div>
   </div>

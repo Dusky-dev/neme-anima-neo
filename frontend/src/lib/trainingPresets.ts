@@ -1,19 +1,8 @@
 import type { TrainingConfig } from "$lib/types";
 
-// Style-vs-character preset overrides. The reference recipe targets
-// styles; the notes flag that character LoRAs benefit from a higher LR.
-export const PRESETS: Record<string, Partial<TrainingConfig>> = {
-  style: {
-    learning_rate: 2e-5,
-    gradient_accumulation_steps: 4,
-    epochs: 40,
-  },
-  character: {
-    learning_rate: 5e-5,
-    gradient_accumulation_steps: 2,
-    epochs: 60,
-  },
-};
+// The style/character preset values (learning rate, grad-accum, epochs) live
+// on the server — built-in per preset, plus each preset's global defaults —
+// see defaultsStore.presetValues().
 
 // Orthogonal to style/character: the VRAM profile that turns a recipe-
 // default run into one that fits on an 8 GB card. Measured stable usage

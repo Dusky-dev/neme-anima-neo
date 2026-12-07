@@ -1,6 +1,12 @@
 <script lang="ts">
   import { trainingStore } from "$lib/stores/training.svelte";
+  import { projectsStore } from "$lib/stores/projects.svelte";
   let preview = $derived(trainingStore.preview);
+  let targetName = $derived.by(() => {
+    const t = trainingStore.target;
+    if (!t) return null;
+    return projectsStore.active?.characters.find((c) => c.slug === t)?.name ?? t;
+  });
 </script>
 
       <!-- ====================================================== -->
@@ -9,7 +15,9 @@
 
       {#if preview}
         <div class="bg-ink-900 border border-ink-700 rounded-xl p-4 mb-3">
-          <h3 class="text-sm font-medium text-slate-200 mb-3">Dataset summary</h3>
+          <h3 class="text-sm font-medium text-slate-200 mb-3">
+            Dataset summary{#if targetName}<span class="text-slate-500 font-normal"> — {targetName} only</span>{/if}
+          </h3>
           <div class="grid grid-cols-3 gap-3 mb-3 text-xs">
             <div class="bg-ink-950 rounded p-2">
               <div class="text-[10px] text-slate-500 uppercase tracking-wide">total images</div>

@@ -16,6 +16,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from neme_anima.server.app import create_app
+from neme_anima import training as training_lib
 from neme_anima.storage.project import Project
 
 
@@ -204,6 +205,36 @@ async def test_run_toml_preview_renders(client, project: Project):
     assert body["launcher_argv"][0] == "deepspeed"
 
 
+async def test_previews_scope_to_character_and_404_unknown(client, project: Project):
+    project.add_character(name="Mio")
+    project.save()
+    base = f"/api/projects/{project.slug}/training"
+    resp = await client.get(f"{base}/run-toml-preview?character=mio")
+    assert resp.status_code == 200
+    assert "Mio (mio) only" in resp.json()["dataset_toml"]
+    assert (await client.get(f"{base}/dataset-preview?character=mio")).status_code == 200
+    assert (await client.get(f"{base}/dataset-preview?character=nope")).status_code == 404
+    assert (await client.get(f"{base}/run-toml-preview?character=nope")).status_code == 404
+
+
+async def test_start_passes_character_slug(client, app, project: Project):
+    calls: list = []
+
+    class RecordingManager:
+        active_slug = None
+
+        async def start(self, project, **kw):
+            calls.append(kw)
+            return {"running": True}
+
+    app.state.training = RecordingManager()
+    resp = await client.post(
+        f"/api/projects/{project.slug}/training/start", json={"character_slug": "mio"},
+    )
+    assert resp.status_code == 202
+    assert calls[0]["character_slug"] == "mio"
+
+
 async def test_runs_list_empty(client, project: Project):
     resp = await client.get(f"/api/projects/{project.slug}/training/runs")
     assert resp.status_code == 200
@@ -240,6 +271,26 @@ async def test_export_checkpoint_streams_named_file(app, tmp_path: Path):
         assert meta["neme_anima_checkpoint"] == "epoch20"
         cd = resp.headers["content-disposition"]
         assert "My_Project-epoch20.safetensors" in cd
+
+
+async def test_export_scoped_run_names_character(app, tmp_path: Path):
+    transport = ASGITransport(app=app)
+    project = Project.create(tmp_path / "exp", name="Duo")
+    project.add_character(name="Mio Akiyama")
+    project.save()
+    app.state.registry.register(project)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        run = project.training_runs_dir / "run1"
+        (run / "epoch5").mkdir(parents=True)
+        training_lib.write_run_scope(run, project.characters[1].slug)
+        _write_tiny_safetensors(run / "epoch5" / "adapter_model.safetensors")
+        resp = await client.get(
+            f"/api/projects/{project.slug}/training/runs/run1/checkpoints/epoch5/export"
+        )
+        assert resp.status_code == 200, resp.text
+        assert "Duo-Mio_Akiyama-epoch5.safetensors" in resp.headers["content-disposition"]
+        meta = _read_safetensors_metadata(resp.content)
+        assert meta["neme_anima_character_name"] == "Mio Akiyama"
 
 
 async def test_export_checkpoint_404_when_missing(client, project: Project):

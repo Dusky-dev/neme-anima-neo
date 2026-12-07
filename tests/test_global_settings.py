@@ -50,7 +50,11 @@ def test_sanitize_is_lenient_and_drops_bad_entries():
                     "llm": {"api_key": "secret", "model": "m"}},
     })
     assert clean["paths"] == {}
-    assert clean["training"] == {"learning_rate": 1.0}
+    assert clean["training"] == {}
+    # A legacy flat preset key counts for both presets.
+    assert clean["presets"] == {
+        "style": {"learning_rate": 1.0}, "character": {"learning_rate": 1.0},
+    }
     assert clean["thresholds"] == {"detect": {"frame_stride": 2}}
     assert clean["project"] == {"tag_autocomplete": False, "llm": {"model": "m"}}
 
@@ -155,7 +159,8 @@ def test_set_paths_cli_preserves_other_sections():
     assert clean["paths"]["diffusion_pipe_dir"] == "/new/dp"
     assert clean["paths"]["vae_path"] == "/new/vae"
     assert clean["paths"]["dit_path"] == "/m/dit.safetensors"
-    assert clean["training"] == FULL["training"]
+    flat = {k: v for k, v in FULL["training"].items() if k not in gs.PRESET_KEYS}
+    assert clean["training"] == flat
     assert clean["project"] == FULL["project"]
 
 
@@ -186,3 +191,36 @@ def test_corrupt_file_is_moved_aside_not_overwritten():
     assert bad.read_text() == '{"training": {"rank": 8},}'
     assert gs.load()["paths"] == {"vae_path": "/v"}
     assert gs.file_problem() is None
+
+
+def test_preset_defaults_are_independent(tmp_path):
+    _write({"presets": {"character": {"epochs": 80}}})
+    assert gs.preset_values("character") == {
+        "learning_rate": 5e-5, "gradient_accumulation_steps": 2, "epochs": 80,
+    }
+    # Style is untouched by the character default.
+    assert gs.preset_values("style")["epochs"] == 40
+    assert gs.preset_values("bogus") == {}
+    p = Project.create(tmp_path / "p", name="p")
+    assert (p.training.preset, p.training.epochs) == ("style", 40)
+
+
+def test_preset_section_overrides_legacy_flat_value():
+    clean = gs.sanitize({
+        "training": {"epochs": 30},
+        "presets": {"character": {"epochs": 70}, "style": {"bogus": 1, "epochs": True}},
+    })
+    assert clean["presets"] == {"style": {"epochs": 30}, "character": {"epochs": 70}}
+
+
+def test_save_moves_legacy_flat_preset_keys_into_presets():
+    _write({"training": {"epochs": 30, "rank": 8}})
+    gs.save(gs.load())
+    raw = json.loads(gs.settings_path().read_text())
+    assert raw["training"] == {"rank": 8}
+    assert raw["presets"] == {"style": {"epochs": 30}, "character": {"epochs": 30}}
+
+
+def test_reset_clears_presets():
+    _write({"presets": {"style": {"epochs": 30}}})
+    assert gs.reset()["presets"] == {}

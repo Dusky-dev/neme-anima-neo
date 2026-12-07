@@ -33,11 +33,30 @@ class _GlobalTrainingBody(TrainingConfigBody):
                 "(trigger tokens and presets are per project; trainer paths go "
                 "under 'paths')",
             )
+        per_preset = sorted(k for k in gs.PRESET_KEYS if getattr(self, k, None) is not None)
+        if per_preset:
+            raise ValueError(
+                f"{', '.join(per_preset)} are set per preset: put them under "
+                "'presets.style' / 'presets.character'",
+            )
         for key, choices in gs.TRAINING_CHOICES.items():
             v = getattr(self, key, None)
             if v is not None and v not in choices:
                 raise ValueError(f"{key} must be one of: {', '.join(choices)}")
         return self
+
+
+class _GlobalPresetBody(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    learning_rate: float | None = None
+    gradient_accumulation_steps: int | None = None
+    epochs: int | None = None
+
+
+class _GlobalPresetsBody(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    style: _GlobalPresetBody | None = None
+    character: _GlobalPresetBody | None = None
 
 
 class _GlobalLLMBody(BaseModel):
@@ -69,6 +88,7 @@ class GlobalSettingsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     paths: dict[str, Any] = {}
     training: dict[str, Any] = {}
+    presets: dict[str, Any] = {}
     thresholds: dict[str, Any] = {}
     project: dict[str, Any] = {}
 
@@ -83,6 +103,12 @@ def _validate(body: GlobalSettingsBody) -> dict[str, Any]:
         project = _GlobalProjectBody.model_validate(body.project).model_dump(
             exclude_none=True,
         )
+        presets = {
+            name: values
+            for name, values in _GlobalPresetsBody.model_validate(body.presets)
+            .model_dump(exclude_none=True).items()
+            if values
+        }
     except ValidationError as e:
         detail = e.errors(include_url=False, include_context=False)
         raise HTTPException(status_code=422, detail=detail) from e
@@ -108,6 +134,7 @@ def _validate(body: GlobalSettingsBody) -> dict[str, Any]:
     return {
         "paths": {k: v for k, v in paths.items() if v},
         "training": training,
+        "presets": presets,
         "thresholds": thresholds,
         "project": project,
     }

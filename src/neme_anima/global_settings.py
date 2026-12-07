@@ -12,11 +12,19 @@ set, so "not set" always means "use the built-in default")::
     {
       "diffusion_pipe_dir": "...", "dit_path": "...",     # installer paths,
       "vae_path": "...", "llm_path": "...",               # top level (legacy)
-      "training":   {"rank": 16, "epochs": 30, ...},      # TrainingConfig
+      "training":   {"rank": 16, ...},                    # TrainingConfig
+      "presets":    {"style": {"epochs": 30},             # per-preset values
+                     "character": {"learning_rate": 6e-5}},
       "thresholds": {"detect": {"frame_stride": 2}, ...}, # Thresholds overrides
       "project":    {"pause_before_tag": false,
                      "llm": {"endpoint": "...", "model": "..."}}
     }
+
+The style/character presets own :data:`PRESET_KEYS`: each preset has its
+own built-in values (:data:`BUILTIN_PRESETS`) and its own global defaults,
+so changing the character preset's epochs leaves style's alone. Those keys
+are never a flat ``training`` default; an older file that has one there is
+read as that value for both presets.
 
 Precedence: built-in < global default < per-project value. Defaults are
 copied into a project when it is created (:func:`apply_to_new_project`);
@@ -66,6 +74,18 @@ TRAINING_CHOICES: dict[str, tuple[str, ...]] = {
 }
 
 
+# The training values a style/character preset sets. They're defaulted per
+# preset (``presets`` section), never in the flat ``training`` section.
+PRESET_KEYS: tuple[str, ...] = ("learning_rate", "gradient_accumulation_steps", "epochs")
+PRESET_NAMES: tuple[str, ...] = ("style", "character")
+# style = the reference recipe (and TrainingConfig's own defaults); character
+# raises lr — community reports say 2e-5 is too low for character identity.
+BUILTIN_PRESETS: dict[str, dict[str, Any]] = {
+    "style": {"learning_rate": 2e-5, "gradient_accumulation_steps": 4, "epochs": 40},
+    "character": {"learning_rate": 5e-5, "gradient_accumulation_steps": 2, "epochs": 60},
+}
+
+
 def training_value_ok(key: str, value: Any) -> bool:
     choices = TRAINING_CHOICES.get(key)
     return choices is None or value in choices
@@ -92,7 +112,7 @@ PROJECT_FLAGS: tuple[str, ...] = ("pause_before_tag", "auto_delete_rejected", "t
 # every new project's project.json behind the user's back.
 LLM_FIELDS: tuple[str, ...] = ("enabled", "endpoint", "model", "prompt", "disable_thinking")
 
-SECTIONS: tuple[str, ...] = ("training", "thresholds", "project")
+SECTIONS: tuple[str, ...] = ("training", "presets", "thresholds", "project")
 
 
 def state_dir() -> Path:
@@ -116,7 +136,7 @@ def builtin_defaults() -> dict[str, Any]:
     t = Thresholds()
     training: dict[str, Any] = {}
     for f in fields(TrainingConfig):
-        if f.name in TRAINING_DENY:
+        if f.name in TRAINING_DENY or f.name in PRESET_KEYS:
             continue
         default = f.default_factory() if callable(f.default_factory) else f.default  # type: ignore[misc]
         training[f.name] = copy.deepcopy(default)
@@ -124,6 +144,7 @@ def builtin_defaults() -> dict[str, Any]:
     proj_defaults = {f.name: f.default for f in fields(Project) if f.name in PROJECT_FLAGS}
     return {
         "training": training,
+        "presets": copy.deepcopy(BUILTIN_PRESETS),
         "thresholds": {
             section: {
                 name: _jsonable(getattr(getattr(t, section), name)) for name in names
@@ -176,12 +197,15 @@ def _coerce(default: Any, value: Any) -> Any:
 def sanitize(raw: dict | None) -> dict[str, Any]:
     """Drop everything that isn't a known key with the right kind of value.
 
-    Returns ``{"paths": {...}, "training": {...}, "thresholds": {...},
-    "project": {...}}`` with every section present (possibly empty).
+    Returns ``{"paths": {...}, "training": {...}, "presets": {...},
+    "thresholds": {...}, "project": {...}}`` with every section present
+    (possibly empty). ``presets`` only holds presets with a key set.
     """
     raw = raw if isinstance(raw, dict) else {}
     builtin = builtin_defaults()
-    out: dict[str, Any] = {"paths": {}, "training": {}, "thresholds": {}, "project": {}}
+    out: dict[str, Any] = {
+        "paths": {}, "training": {}, "presets": {}, "thresholds": {}, "project": {},
+    }
 
     for key in PATH_KEYS:
         v = raw.get(key)
@@ -196,6 +220,30 @@ def sanitize(raw: dict | None) -> dict[str, Any]:
                 and training_value_ok(k, v)
             ):
                 out["training"][k] = _coerce(builtin["training"][k], v)
+
+    presets = raw.get("presets")
+    for name in PRESET_NAMES:
+        values = presets.get(name) if isinstance(presets, dict) else None
+        if not isinstance(values, dict):
+            continue
+        kept = {
+            k: _coerce(BUILTIN_PRESETS[name][k], v)
+            for k, v in values.items()
+            if k in PRESET_KEYS and _same_kind(BUILTIN_PRESETS[name][k], v)
+        }
+        if kept:
+            out["presets"][name] = kept
+    # Legacy: a preset key in the flat section (written before presets had
+    # their own defaults) counts for every preset that doesn't set it.
+    if isinstance(tr, dict):
+        for k in PRESET_KEYS:
+            v = tr.get(k)
+            if v is None or not _same_kind(BUILTIN_PRESETS["style"][k], v):
+                continue
+            for name in PRESET_NAMES:
+                out["presets"].setdefault(name, {}).setdefault(
+                    k, _coerce(BUILTIN_PRESETS[name][k], v),
+                )
 
     th = raw.get("thresholds")
     if isinstance(th, dict):
@@ -291,6 +339,7 @@ def save(settings: dict[str, Any]) -> dict[str, Any]:
     for key in PATH_KEYS:
         raw.pop(key, None)
     raw.update(clean["paths"])
+    # ``clean`` already folded any legacy flat preset key into ``presets``.
     for section in SECTIONS:
         if clean[section]:
             raw[section] = clean[section]
@@ -325,10 +374,23 @@ def set_paths(paths: dict[str, str]) -> Path | None:
 # ----------------------------------------------------------- application
 
 
+def preset_values(name: str, settings: dict[str, Any] | None = None) -> dict[str, Any]:
+    """What applying preset ``name`` sets: its built-in values with the
+    user's global defaults for that preset on top. ``{}`` for an unknown
+    preset."""
+    if name not in BUILTIN_PRESETS:
+        return {}
+    settings = settings if settings is not None else load()
+    return {**BUILTIN_PRESETS[name], **(settings["presets"].get(name) or {})}
+
+
 def apply_training(cfg: Any, settings: dict[str, Any] | None = None) -> None:
+    """Flat training defaults, then the values of the config's preset."""
     settings = settings if settings is not None else load()
     for k, v in settings["training"].items():
         setattr(cfg, k, copy.deepcopy(v))
+    for k, v in preset_values(cfg.preset, settings).items():
+        setattr(cfg, k, v)
 
 
 def apply_to_new_project(project: Any, settings: dict[str, Any] | None = None) -> None:
@@ -347,8 +409,11 @@ def apply_to_new_project(project: Any, settings: dict[str, Any] | None = None) -
 
 
 __all__ = [
+    "BUILTIN_PRESETS",
     "LLM_FIELDS",
     "PATH_KEYS",
+    "PRESET_KEYS",
+    "PRESET_NAMES",
     "PROJECT_FLAGS",
     "THRESHOLD_FIELDS",
     "TRAINING_CHOICES",
@@ -358,6 +423,7 @@ __all__ = [
     "builtin_defaults",
     "file_problem",
     "load",
+    "preset_values",
     "reset",
     "sanitize",
     "save",

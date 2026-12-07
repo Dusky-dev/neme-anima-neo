@@ -201,6 +201,7 @@ class TrainingManager:
         *,
         resume_from_checkpoint: str | None = None,
         run_dir_name: str | None = None,
+        character_slug: str | None = None,
     ) -> dict:
         """Kick off a new training run for ``project``.
 
@@ -208,6 +209,11 @@ class TrainingManager:
         prior run. ``run_dir_name`` reuses an existing run directory; the
         common case is to pass the directory of the run whose checkpoint
         we're resuming from.
+
+        ``character_slug`` trains a LoRA of that one character only. It
+        applies to a new run directory and is recorded there; a reused
+        directory always keeps the scope it was created with, so a resume
+        restages the same frames it started on.
         """
         async with self._lock:
             if self._is_active():
@@ -218,6 +224,13 @@ class TrainingManager:
             problems = training_lib.validate_for_run(project.training)
             if problems:
                 raise RuntimeError("; ".join(problems))
+            if character_slug is not None:
+                if project.character_by_slug(character_slug) is None:
+                    raise RuntimeError(f"unknown character: {character_slug}")
+                if character_slug not in training_lib.frame_owner_map(project).values():
+                    raise RuntimeError(
+                        f"character {character_slug!r} has no kept frames to train on",
+                    )
 
             # Pick / create the run directory.
             project.training_dir.mkdir(parents=True, exist_ok=True)
@@ -231,9 +244,18 @@ class TrainingManager:
                 cleared = training_lib.clear_stale_trainer_files(run_dir)
                 if cleared:
                     logger.info("training: cleared stale trainer files: %s", cleared)
+                character_slug = training_lib.read_run_scope(run_dir)
+                if character_slug is not None and project.character_by_slug(character_slug) is None:
+                    raise RuntimeError(
+                        f"run {run_dir.name!r} trains character {character_slug!r}, "
+                        "which is no longer in this project",
+                    )
             else:
                 label = "resume" if resume_from_checkpoint else project.training.preset
+                if character_slug is not None:
+                    label = f"{label}-{character_slug}"
                 run_dir = training_lib.new_run_dir(project, label=label)
+                training_lib.write_run_scope(run_dir, character_slug)
 
             # Materialize the training dataset as symlinks under the run
             # directory: each kept frame's image points at its crop derivative
@@ -242,7 +264,9 @@ class TrainingManager:
             # crop" is the on-disk reality the trainer sees). Rebuilt on
             # every start so a resume picks up the latest crop set.
             dataset_dir = run_dir / "dataset"
-            staging = training_lib.build_dataset_staging(project, dataset_dir)
+            staging = training_lib.build_dataset_staging(
+                project, dataset_dir, character_slug=character_slug,
+            )
             logger.info(
                 "training: staged dataset at %s (%d images, %d cropped, %d missing txt)",
                 staging["dest"], staging["images"],
@@ -253,7 +277,7 @@ class TrainingManager:
             dataset_toml = run_dir / "dataset.toml"
             run_toml = run_dir / "run.toml"
             dataset_toml.write_text(training_lib.render_dataset_toml(
-                project, dataset_root=dataset_dir,
+                project, dataset_root=dataset_dir, character_slug=character_slug,
             ))
             run_toml.write_text(training_lib.render_run_toml(
                 project,

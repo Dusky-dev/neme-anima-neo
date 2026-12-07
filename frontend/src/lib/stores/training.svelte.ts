@@ -25,6 +25,10 @@ class TrainingStore {
   // owns incoming WebSocket events.
   slug = $state<string | null>(null);
 
+  /** What "Start training" trains: one character's slug, or null for every
+   *  character in one LoRA. Only offered when the project has several. */
+  target = $state<string | null>(null);
+
   /** Settings edits not yet applied (Training → Settings has an Apply
    *  button). Keys equal to the saved value are dropped, so an edit that
    *  is put back is no longer "unsaved". */
@@ -69,6 +73,8 @@ class TrainingStore {
   }
 
   async setProject(slug: string) {
+    // Keep the picked character when the Training tab is merely re-opened.
+    if (slug !== this.slug) this.target = null;
     this.slug = slug;
     this.staged = {};
     this.error = null;
@@ -78,7 +84,7 @@ class TrainingStore {
         api.getTrainingConfig(slug),
         api.getTrainingStatus(slug),
         api.listTrainingRuns(slug),
-        api.getTrainingDatasetPreview(slug),
+        api.getTrainingDatasetPreview(slug, this.target),
         api.getTrainingLog(slug, 1000),
       ]);
       this.configResp = cfg;
@@ -148,9 +154,18 @@ class TrainingStore {
     return api.checkTrainingPath(this.slug, raw, expect);
   }
 
+  async setTarget(character: string | null) {
+    this.target = character;
+    await this.refreshPreview();
+  }
+
+  /** A new run trains ``target``; a reused run dir keeps its own scope. */
   async start(opts: { resume_from_checkpoint?: string; run_dir_name?: string } = {}) {
     if (!this.slug) return;
-    this.status = await api.startTraining(this.slug, opts);
+    const body = this.target && !opts.run_dir_name
+      ? { ...opts, character_slug: this.target }
+      : opts;
+    this.status = await api.startTraining(this.slug, body);
     await this.refreshRuns();
   }
 
@@ -173,7 +188,7 @@ class TrainingStore {
 
   async refreshPreview() {
     if (!this.slug) return;
-    this.preview = await api.getTrainingDatasetPreview(this.slug);
+    this.preview = await api.getTrainingDatasetPreview(this.slug, this.target);
   }
 
   async refreshLog() {
