@@ -303,9 +303,11 @@ else
 fi
 # torchvision and torchaudio are imported by diffusion-pipe but are not in its
 # requirements.txt (its README has you install torch by hand first). Install
-# whichever is missing, matched to the torch that is already there: a bare
-# `uv pip install torchaudio` would pull the newest build, which no longer
-# declares its torch dependency, so it lands next to a torch it can't load.
+# whichever is missing, matched to the torch that is already there, and keep
+# torch itself where it is (--constraint). torchaudio's version matched
+# torch's up to 2.11; it has had no release since, and 2.11.x works with any
+# newer torch. "torchaudio<=<torch version>" picks the right one for both
+# (2.9.1 for torch 2.9.1, 2.11.1 for torch 2.15.0).
 dp_torch="$(.venv/bin/python -c 'import torch; print(torch.__version__)' 2>/dev/null || true)"
 if [[ -z "$dp_torch" ]]; then
     warn "torch is not importable in diffusion-pipe's venv — skipping torchvision/torchaudio"
@@ -322,13 +324,14 @@ else
     if ! .venv/bin/python -c "import torchvision" 2>/dev/null; then
         info "torchvision missing from diffusion-pipe venv — installing (torch $dp_torch)…"
         uv pip install --python .venv/bin/python "${dp_torch_index[@]}" \
-            --constraint "$dp_torch_pin" torchvision
+            --constraint "$dp_torch_pin" torchvision \
+            || warn "could not install torchvision — the Training tab will show the fix command"
     fi
     if ! .venv/bin/python -c "import torchaudio" 2>/dev/null; then
-        info "torchaudio missing from diffusion-pipe venv — installing torchaudio==$dp_torch_base…"
-        # torchaudio's version tracks torch's exactly.
+        info "torchaudio missing from diffusion-pipe venv — installing torchaudio<=$dp_torch_base…"
         uv pip install --python .venv/bin/python "${dp_torch_index[@]}" \
-            --constraint "$dp_torch_pin" "torchaudio==$dp_torch_base"
+            --constraint "$dp_torch_pin" "torchaudio<=$dp_torch_base" \
+            || warn "could not install torchaudio — the Training tab will show the fix command"
     fi
     rm -f "$dp_torch_pin"
 fi

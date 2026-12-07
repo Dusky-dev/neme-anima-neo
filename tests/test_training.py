@@ -152,7 +152,7 @@ def test_python_problem_reports_missing_torchaudio_with_pinned_fix(tmp_path: Pat
     assert problem is not None
     assert "missing torchaudio" in problem
     # Pinned to the installed torch, never a bare (newest) torchaudio.
-    assert '"torchaudio==${v%%+*}"' in problem
+    assert '"torchaudio<=${v%%+*}"' in problem
     assert str(dp_dir) in problem
 
 
