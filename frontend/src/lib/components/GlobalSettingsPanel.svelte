@@ -8,6 +8,10 @@
   import { defaultsStore } from "$lib/stores/defaults.svelte";
   import { unsaved } from "$lib/stores/unsaved.svelte";
   import { onDestroy } from "svelte";
+  import { fieldLabel, groupTrainingKeys } from "$lib/trainingFieldGroups";
+  import type { PresetName } from "$lib/types";
+
+  const PRESET_NAMES: PresetName[] = ["style", "character"];
 
   // Defaults copied into every project created from now on. Every field is
   // optional: empty / "built-in" = not set, and the project gets the
@@ -34,7 +38,7 @@
   ] as const;
 
   let resp = $state<GlobalSettingsResponse | null>(null);
-  let draft = $state<GlobalSettings>({ paths: {}, training: {}, thresholds: {}, project: {} });
+  let draft = $state<GlobalSettings>({ paths: {}, training: {}, presets: {}, thresholds: {}, project: {} });
   let saving = $state(false);
   let errors = $state<string[]>([]);
 
@@ -47,6 +51,13 @@
     const tt: Record<string, string> = {};
     for (const k of Object.keys(r.builtin.training)) tt[k] = fmt(r.settings.training[k]);
     trainingText = tt;
+    const pt: Record<string, string> = {};
+    for (const name of PRESET_NAMES) {
+      for (const k of Object.keys(r.builtin.presets[name])) {
+        pt[`${name}.${k}`] = fmt(r.settings.presets[name]?.[k]);
+      }
+    }
+    presetText = pt;
     const th: Record<string, string> = {};
     for (const s of THRESHOLD_SECTIONS) {
       for (const f of s.fields) th[`${s.key}.${f.name}`] = fmt(r.settings.thresholds[s.key]?.[f.name]);
@@ -113,18 +124,22 @@
 
   // Raw text buffers so a half-typed "0." doesn't get eaten by parsing.
   let trainingText = $state<Record<string, string>>({});
+  /** ``"<preset>.<key>"`` → raw text. */
+  let presetText = $state<Record<string, string>>({});
   let thresholdText = $state<Record<string, string>>({});
   /** Fields of TrainingConfig shown as text/number inputs, grouped by type. */
   let trainingKeys = $derived(resp ? Object.keys(resp.builtin.training) : []);
-  let trainingBoolKeys = $derived(
-    trainingKeys.filter((k) => typeof resp!.builtin.training[k] === "boolean"),
+  let trainingGroups = $derived(groupTrainingKeys(trainingKeys));
+  let trainingSetCount = $derived(
+    trainingKeys.filter((k) =>
+      typeof resp!.builtin.training[k] === "boolean" || k === "sample_prompts"
+        ? draft.training[k] !== undefined
+        : (trainingText[k] ?? "").trim() !== "",
+    ).length,
   );
-  let trainingTextKeys = $derived(
-    trainingKeys.filter(
-      (k) => typeof resp!.builtin.training[k] !== "boolean" && k !== "sample_prompts",
-    ),
+  let presetSetCount = $derived(
+    Object.values(presetText).filter((v) => v.trim() !== "").length,
   );
-  let trainingSetCount = $derived(Object.keys(draft.training).length);
   let thresholdSetCount = $derived(
     Object.values(draft.thresholds).reduce((a, s) => a + Object.keys(s).length, 0),
   );
@@ -150,6 +165,18 @@
       }
       setIn(out.training, k, parse(trainingText[k] ?? "", resp!.builtin.training[k], k));
     }
+    const presets: GlobalSettings["presets"] = {};
+    for (const name of PRESET_NAMES) {
+      for (const [k, builtin] of Object.entries(resp!.builtin.presets[name])) {
+        let v = parse(presetText[`${name}.${k}`] ?? "", builtin, `${name} ${k}`);
+        // Integer fields must stay integers (the server is strict).
+        if (typeof v === "number" && Number.isInteger(builtin) && !Number.isInteger(v)) {
+          throw new Error(`${name} ${k}: "${v}" must be a whole number`);
+        }
+        if (v !== undefined) (presets[name] ??= {})[k] = v;
+      }
+    }
+    out.presets = presets;
     const th: GlobalSettings["thresholds"] = {};
     for (const s of THRESHOLD_SECTIONS) {
       for (const f of s.fields) {
@@ -357,69 +384,104 @@
     </div>
   </div>
 
+  <div class="bg-ink-900 border border-ink-700 rounded-xl p-4 mb-3">
+    <h3 class="text-sm font-medium text-slate-200 mb-1">Training presets ({presetSetCount} set)</h3>
+    <p class="text-xs text-slate-500 mb-3">
+      What the style and character buttons in Training → Settings apply. Each
+      preset keeps its own values, so changing one leaves the other alone. New
+      projects start on style.
+    </p>
+    <div class="grid grid-cols-2 gap-4">
+      {#each PRESET_NAMES as name (name)}
+        <div class="rounded-lg border border-ink-700 bg-ink-950/40 p-3">
+          <h4 class="text-xs font-medium text-slate-300 mb-2 capitalize">{name}</h4>
+          <div class="grid grid-cols-1 gap-2">
+            {#each Object.keys(resp.builtin.presets[name]) as key (key)}
+              <label class="block">
+                <span class={labelCls}>{fieldLabel(key)}</span>
+                <input
+                  value={presetText[`${name}.${key}`] ?? ""}
+                  oninput={(e) => (presetText[`${name}.${key}`] = (e.target as HTMLInputElement).value)}
+                  placeholder={fmt(resp.builtin.presets[name][key])}
+                  class={inputCls}
+                />
+              </label>
+            {/each}
+          </div>
+        </div>
+      {/each}
+    </div>
+  </div>
+
   <details class="bg-ink-900 border border-ink-700 rounded-xl p-4 mb-3" open={trainingSetCount > 0}>
     <summary class="text-sm font-medium text-slate-200 cursor-pointer">
       Training ({trainingSetCount} set)
     </summary>
-    <p class="text-xs text-slate-500 mt-2 mb-3">
-      Lists are comma-separated. The trigger token is per character and can't be a default.
+    <p class="text-xs text-slate-500 mt-2">
+      Grouped like Training → Settings. Lists are comma-separated. The trigger
+      token is per character and can't be a default.
     </p>
-    <div class="grid grid-cols-3 gap-3">
-      {#each trainingTextKeys as key (key)}
-        <label class="block">
-          <span class={labelCls}>{key}</span>
-          {#if resp.choices[key]}
-            <select
-              value={trainingText[key] ?? ""}
-              onchange={(e) => (trainingText[key] = (e.target as HTMLSelectElement).value)}
-              class={inputCls}
-            >
-              <option value="">built-in ({fmt(resp.builtin.training[key])})</option>
-              {#each resp.choices[key] as opt (opt)}<option value={opt}>{opt}</option>{/each}
-            </select>
+    {#each trainingGroups as group (group.title)}
+      <h4 class="text-xs font-medium text-slate-300 mt-4 mb-2">{group.title}</h4>
+      <div class="grid grid-cols-3 gap-3">
+        {#each group.keys as key (key)}
+          {#if key === "sample_prompts"}
+            <label class="block col-span-3">
+              <span class={labelCls}>sample prompts (one per line)</span>
+              <textarea
+                rows="3"
+                value={((draft.training.sample_prompts as string[] | undefined) ?? []).join("\n")}
+                oninput={(e) => {
+                  const lines = (e.target as HTMLTextAreaElement).value.split("\n").map((l) => l.trim()).filter(Boolean);
+                  if (lines.length) draft.training.sample_prompts = lines;
+                  else delete draft.training.sample_prompts;
+                }}
+                placeholder="none"
+                class={inputCls}
+              ></textarea>
+            </label>
+          {:else if typeof resp.builtin.training[key] === "boolean"}
+            <label class="block">
+              <span class={labelCls}>{fieldLabel(key)}</span>
+              <select
+                value={triValue(draft.training[key] as boolean | undefined)}
+                onchange={(e) => {
+                  const v = fromTri((e.target as HTMLSelectElement).value);
+                  if (v === undefined) delete draft.training[key];
+                  else draft.training[key] = v;
+                }}
+                class={inputCls}
+              >
+                <option value="">built-in ({resp.builtin.training[key] ? "on" : "off"})</option>
+                <option value="on">on</option>
+                <option value="off">off</option>
+              </select>
+            </label>
           {:else}
-          <input
-            value={trainingText[key] ?? ""}
-            oninput={(e) => (trainingText[key] = (e.target as HTMLInputElement).value)}
-            placeholder={fmt(resp.builtin.training[key]) || "empty"}
-            class={inputCls}
-          />
+            <label class="block" class:col-span-3={key === "launcher_override" || key === "sample_negative_prompt"}>
+              <span class={labelCls}>{fieldLabel(key)}</span>
+              {#if resp.choices[key]}
+                <select
+                  value={trainingText[key] ?? ""}
+                  onchange={(e) => (trainingText[key] = (e.target as HTMLSelectElement).value)}
+                  class={inputCls}
+                >
+                  <option value="">built-in ({fmt(resp.builtin.training[key])})</option>
+                  {#each resp.choices[key] as opt (opt)}<option value={opt}>{opt}</option>{/each}
+                </select>
+              {:else}
+                <input
+                  value={trainingText[key] ?? ""}
+                  oninput={(e) => (trainingText[key] = (e.target as HTMLInputElement).value)}
+                  placeholder={fmt(resp.builtin.training[key]) || "empty"}
+                  class={inputCls}
+                />
+              {/if}
+            </label>
           {/if}
-        </label>
-      {/each}
-      {#each trainingBoolKeys as key (key)}
-        <label class="block">
-          <span class={labelCls}>{key}</span>
-          <select
-            value={triValue(draft.training[key] as boolean | undefined)}
-            onchange={(e) => {
-              const v = fromTri((e.target as HTMLSelectElement).value);
-              if (v === undefined) delete draft.training[key];
-              else draft.training[key] = v;
-            }}
-            class={inputCls}
-          >
-            <option value="">built-in ({resp.builtin.training[key] ? "on" : "off"})</option>
-            <option value="on">on</option>
-            <option value="off">off</option>
-          </select>
-        </label>
-      {/each}
-    </div>
-    <label class="block mt-3">
-      <span class={labelCls}>sample_prompts (one per line)</span>
-      <textarea
-        rows="3"
-        value={((draft.training.sample_prompts as string[] | undefined) ?? []).join("\n")}
-        oninput={(e) => {
-          const lines = (e.target as HTMLTextAreaElement).value.split("\n").map((l) => l.trim()).filter(Boolean);
-          if (lines.length) draft.training.sample_prompts = lines;
-          else delete draft.training.sample_prompts;
-        }}
-        placeholder="none"
-        class={inputCls}
-      ></textarea>
-    </label>
+        {/each}
+      </div>
+    {/each}
   </details>
 
   <details class="bg-ink-900 border border-ink-700 rounded-xl p-4 mb-3" open={thresholdSetCount > 0}>

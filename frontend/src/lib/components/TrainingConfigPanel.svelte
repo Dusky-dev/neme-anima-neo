@@ -4,8 +4,8 @@
   import TrainingReset from "./TrainingReset.svelte";
   import type { TrainingConfig, TrainingPathCheck } from "$lib/types";
   import TrainingSamplesPanel from "./TrainingSamplesPanel.svelte";
+  import { defaultsStore } from "$lib/stores/defaults.svelte";
   import {
-    PRESETS,
     LOW_VRAM_PROFILE,
     LOW_VRAM_RESET,
     PATH_FIELDS,
@@ -108,10 +108,19 @@
     await trainingStore.stage({ [key]: value } as Partial<TrainingConfig>);
   }
 
-  function applyPreset(preset: string) {
-    const overrides = PRESETS[preset];
-    if (!overrides) return;
-    trainingStore.stage({ ...overrides, preset } as Partial<TrainingConfig>);
+  // Each preset's values: built-in, with the user's global defaults for
+  // that preset on top (Settings → Global defaults → Presets).
+  async function applyPreset(preset: string) {
+    await defaultsStore.ensure();
+    const values = defaultsStore.presetValues(preset);
+    if (!values) return;
+    trainingStore.stage({ ...values, preset } as Partial<TrainingConfig>);
+  }
+
+  function presetSummary(name: string): string {
+    const v = defaultsStore.presetValues(name);
+    if (!v) return "";
+    return `lr ${v.learning_rate}, grad-accum ${v.gradient_accumulation_steps}, ${v.epochs} epochs`;
   }
 
   function pickResolutionPreset(values: number[]) {
@@ -224,9 +233,10 @@
           </div>
         </div>
         <p class="text-[11px] text-slate-500">
-          <strong>style</strong> = recipe defaults (lr 2e-5, grad-accum 4, 40 epochs).
-          <strong>character</strong> bumps lr to 5e-5 and epochs to 60 — community
-          reports indicate 2e-5 is too low for character identity.
+          <strong>style</strong> = recipe defaults ({presetSummary("style")}).
+          <strong>character</strong> = {presetSummary("character")} — community
+          reports indicate 2e-5 is too low for character identity. Each preset's
+          defaults are set in Settings → Global defaults.
           <strong>Fit in 8 GB</strong> is independent: it crunches the VRAM-heavy
           knobs (single 512 bucket, rank 16, 26 of Anima's 28 transformer blocks
           CPU-offloaded, 8-bit AdamW optimizer state, unsloth activation

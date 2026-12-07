@@ -10,7 +10,7 @@
 
 <ResetDefault
   current={trainingStore.config?.[field]}
-  def={defaultsStore.training(field)}
+  def={defaultsStore.training(field, trainingStore.config?.preset)}
   onreset={(v) => {
     trainingStore.stage({ [field]: v } as Partial<TrainingConfig>);
     onreset?.(v);

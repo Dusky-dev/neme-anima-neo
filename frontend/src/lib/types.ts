@@ -507,9 +507,14 @@ export interface TagReview {
 // ---- global defaults (Settings → Global defaults) ----
 
 /** Sparse: a key present = set globally; absent = use the built-in value. */
+export type PresetName = "style" | "character";
+
 export interface GlobalSettings {
   paths: Partial<Record<"diffusion_pipe_dir" | "dit_path" | "vae_path" | "llm_path", string>>;
   training: Record<string, unknown>;
+  /** Per-preset defaults (learning_rate, gradient_accumulation_steps, epochs);
+   *  only presets with something set are present. */
+  presets: Partial<Record<PresetName, Record<string, unknown>>>;
   thresholds: Record<string, Record<string, unknown>>;
   project: {
     pause_before_tag?: boolean;
@@ -527,6 +532,8 @@ export interface GlobalSettingsResponse {
   /** Every field with its built-in value (what "not set" falls back to). */
   builtin: {
     training: Record<string, unknown>;
+    /** Each preset's built-in values. Their keys are never in ``training``. */
+    presets: Record<PresetName, Record<string, unknown>>;
     thresholds: Record<string, Record<string, unknown>>;
     project: Record<string, unknown> & { llm: Record<string, unknown> };
   };

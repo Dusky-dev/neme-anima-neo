@@ -20,21 +20,29 @@ async def client(tmp_path: Path):
 
 async def test_get_defaults(client):
     body = (await client.get("/api/settings/global")).json()
-    assert body["settings"] == {"paths": {}, "training": {}, "thresholds": {}, "project": {}}
+    assert body["settings"] == {
+        "paths": {}, "training": {}, "presets": {}, "thresholds": {}, "project": {},
+    }
     assert body["builtin"]["training"]["rank"] == 32
+    assert body["builtin"]["presets"]["character"]["epochs"] == 60
+    assert "epochs" not in body["builtin"]["training"]  # per preset only
     assert body["path"] == str(gs.settings_path())
 
 
 async def test_put_then_new_project_is_seeded(client, tmp_path):
     put = {
         "paths": {"dit_path": "/m/dit"},
-        "training": {"rank": 8, "learning_rate": 1},
+        "training": {"rank": 8},
+        "presets": {"style": {"learning_rate": 1.0}, "character": {"epochs": 99}},
         "thresholds": {"detect": {"frame_stride": 3}},
         "project": {"pause_before_tag": False, "llm": {"model": "qwen"}},
     }
     r = await client.put("/api/settings/global", json=put)
     assert r.status_code == 200, r.text
-    assert r.json()["settings"]["training"] == {"rank": 8, "learning_rate": 1.0}
+    assert r.json()["settings"]["training"] == {"rank": 8}
+    assert r.json()["settings"]["presets"] == {
+        "style": {"learning_rate": 1.0}, "character": {"epochs": 99},
+    }
 
     r = await client.post("/api/projects", json={"name": "N", "folder": str(tmp_path / "n")})
     assert r.status_code == 201, r.text
@@ -44,6 +52,9 @@ async def test_put_then_new_project_is_seeded(client, tmp_path):
     assert view["llm"]["model"] == "qwen"
     cfg = (await client.get(f"/api/projects/{view['slug']}/training/config")).json()["config"]
     assert cfg["rank"] == 8 and cfg["dit_path"] == "/m/dit"
+    # New projects start on the style preset: its default, not character's.
+    assert cfg["preset"] == "style"
+    assert cfg["learning_rate"] == 1.0 and cfg["epochs"] == 40
 
 
 @pytest.mark.parametrize("bad", [
@@ -54,6 +65,10 @@ async def test_put_then_new_project_is_seeded(client, tmp_path):
     {"training": {"nope": 1}},
     {"training": {"preset": "character"}},
     {"training": {"caption_mode": "mixd"}},
+    {"training": {"epochs": 30}},                   # per preset only
+    {"presets": {"anime": {"epochs": 30}}},
+    {"presets": {"style": {"rank": 8}}},
+    {"presets": {"style": {"epochs": "30"}}},
     {"thresholds": {"detect": {"track_buffer": 1}}},
     {"thresholds": {"detect": {"frame_stride": 1.5}}},
     {"thresholds": {"bogus": {}}},
@@ -74,7 +89,8 @@ async def test_delete_resets_but_keeps_paths(client):
     })
     body = (await client.delete("/api/settings/global")).json()
     assert body["settings"] == {
-        "paths": {"vae_path": "/v"}, "training": {}, "thresholds": {}, "project": {},
+        "paths": {"vae_path": "/v"}, "training": {}, "presets": {},
+        "thresholds": {}, "project": {},
     }
 
 

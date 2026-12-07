@@ -1,5 +1,5 @@
 import * as api from "$lib/api";
-import type { GlobalSettingsResponse } from "$lib/types";
+import type { GlobalSettingsResponse, PresetName } from "$lib/types";
 
 type PathKey = "diffusion_pipe_dir" | "dit_path" | "vae_path" | "llm_path";
 
@@ -31,13 +31,29 @@ class DefaultsStore {
     return null;
   }
 
-  training(key: string): DefaultValue | null {
+  /** ``preset`` is the project's current preset: the keys a preset owns
+   *  (learning rate, grad-accum, epochs) reset to that preset's default. */
+  training(key: string, preset?: string): DefaultValue | null {
     const r = this.resp;
     if (!r) return null;
     if (key in r.settings.paths) {
       return { value: r.settings.paths[key as PathKey], source: "global" };
     }
+    const presets = r.builtin.presets ?? {};
+    const name = (preset && preset in presets ? preset : "style") as PresetName;
+    if (presets[name] && key in presets[name]) {
+      return this.pick(r.settings.presets?.[name]?.[key], presets[name][key], true);
+    }
     return this.pick(r.settings.training[key], r.builtin.training[key], key in r.builtin.training);
+  }
+
+  /** What applying a preset sets: its built-in values with the user's
+   *  global defaults for that preset on top. Null until loaded. */
+  presetValues(name: string): Record<string, unknown> | null {
+    const r = this.resp;
+    if (!r?.builtin.presets || !(name in r.builtin.presets)) return null;
+    const n = name as PresetName;
+    return { ...r.builtin.presets[n], ...(r.settings.presets?.[n] ?? {}) };
   }
 
   /** Thresholds are stored as overrides: "built-in" means no override
