@@ -111,7 +111,8 @@ def check_path(raw: str, *, expect: str = "any") -> PathCheck:
 
 
 def _diffusion_pipe_python_problem(diffusion_pipe_dir: str) -> str | None:
-    """Return a problem string when diffusion-pipe's local venv is too old."""
+    """Return a problem string when diffusion-pipe's local venv can't train:
+    its Python is too old, or a torch package it imports is missing."""
     if not diffusion_pipe_dir:
         return None
     dp = Path(diffusion_pipe_dir).expanduser()
@@ -135,10 +136,7 @@ def _diffusion_pipe_python_problem(diffusion_pipe_dir: str) -> str | None:
             [
                 str(python),
                 "-c",
-                (
-                    "import sys; "
-                    "print(f'{sys.version_info.major}.{sys.version_info.minor}')"
-                ),
+                _DP_VENV_PROBE,
             ],
             check=False,
             capture_output=True,
@@ -149,7 +147,15 @@ def _diffusion_pipe_python_problem(diffusion_pipe_dir: str) -> str | None:
         return f"could not run diffusion-pipe venv python at {python}: {e}"
     except subprocess.TimeoutExpired:
         return f"timed out checking diffusion-pipe venv python at {python}"
-    version = result.stdout.strip()
+    out_lines = result.stdout.strip().splitlines()
+    version = out_lines[0].strip() if out_lines else ""
+    missing = [
+        name
+        for line in out_lines[1:]
+        if line.startswith("missing:")
+        for name in line.removeprefix("missing:").split(",")
+        if name
+    ]
     if result.returncode != 0 or not version:
         details = result.stderr.strip() or f"exit code {result.returncode}"
         return (
@@ -167,7 +173,53 @@ def _diffusion_pipe_python_problem(diffusion_pipe_dir: str) -> str | None:
             "rm -rf .venv && uv venv --python 3.12 && "
             "uv pip install --python .venv/bin/python -r requirements.txt"
         )
+    if missing:
+        return _missing_torch_packages_problem(dp, missing)
     return None
+
+
+# Prints the venv's Python version, then a ``missing:`` line naming any torch
+# package diffusion-pipe imports that isn't installed. ``find_spec`` only
+# locates the package — importing torch here would take seconds.
+_DP_VENV_PROBE = (
+    "import sys, importlib.util as u\n"
+    "print(f'{sys.version_info.major}.{sys.version_info.minor}')\n"
+    "m = [n for n in ('torch', 'torchvision', 'torchaudio') if u.find_spec(n) is None]\n"
+    "if m: print('missing:' + ','.join(m))\n"
+)
+
+
+def _missing_torch_packages_problem(dp: Path, missing: list[str]) -> str:
+    """The message (with a fix command) for torch packages the venv lacks.
+
+    diffusion-pipe imports torchvision and torchaudio but leaves them out of
+    its requirements.txt. Both must match the installed torch build: newer
+    torchaudio wheels don't declare their torch dependency, so an unpinned
+    install pulls one that can't load against the torch already there.
+    """
+    names = ", ".join(missing)
+    if "torch" in missing:
+        return (
+            f"diffusion-pipe venv is missing {names}. Install PyTorch into it "
+            f"(see diffusion-pipe's README), then: cd '{dp}' && "
+            "uv pip install --python .venv/bin/python -r requirements.txt"
+        )
+    pin = (
+        "v=$(.venv/bin/python -c 'import torch; print(torch.__version__)')"
+    )
+    pkgs = " ".join(
+        '"torchaudio==${v%%+*}"' if name == "torchaudio" else name
+        for name in missing
+    )
+    return (
+        f"diffusion-pipe venv is missing {names} (diffusion-pipe imports "
+        "it but its requirements.txt doesn't list it). Install a build "
+        f"matching torch: cd '{dp}' && {pin} && "
+        f"uv pip install --python .venv/bin/python {pkgs} "
+        "$([[ $v == *+* ]] && echo --extra-index-url "
+        "https://download.pytorch.org/whl/${v#*+}) "
+        "--constraint <(echo torch==${v%%+*})"
+    )
 
 
 def validate_for_run(config: TrainingConfig) -> list[str]:

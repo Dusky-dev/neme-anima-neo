@@ -125,6 +125,59 @@ def test_validate_for_run_rejects_diffusion_pipe_python_before_312(
     assert any("Python 3.11" in p and "autocommit" in p for p in problems)
 
 
+def _dp_with_probe(tmp_path: Path, probe_output: str) -> Path:
+    dp_dir = tmp_path / "diffusion-pipe"
+    dp_dir.mkdir()
+    (dp_dir / "train.py").write_text("# fake")
+    venv_bin = dp_dir / ".venv" / "bin"
+    venv_bin.mkdir(parents=True)
+    fake_python = venv_bin / "python"
+    fake_python.write_text(f"#!/usr/bin/env sh\nprintf '{probe_output}'\n")
+    fake_python.chmod(0o755)
+    return dp_dir
+
+
+def test_python_problem_reports_missing_torchaudio_with_pinned_fix(tmp_path: Path):
+    dp_dir = _dp_with_probe(tmp_path, "3.12\\nmissing:torchaudio\\n")
+    problem = training._diffusion_pipe_python_problem(str(dp_dir))
+    assert problem is not None
+    assert "missing torchaudio" in problem
+    # Pinned to the installed torch, never a bare (newest) torchaudio.
+    assert '"torchaudio==${v%%+*}"' in problem
+    assert str(dp_dir) in problem
+
+
+def test_python_problem_missing_torch_points_at_requirements(tmp_path: Path):
+    dp_dir = _dp_with_probe(tmp_path, "3.12\\nmissing:torch,torchvision,torchaudio\\n")
+    problem = training._diffusion_pipe_python_problem(str(dp_dir))
+    assert problem is not None
+    assert "torch, torchvision, torchaudio" in problem
+    assert "requirements.txt" in problem
+
+
+def test_python_problem_none_when_probe_reports_nothing_missing(tmp_path: Path):
+    dp_dir = _dp_with_probe(tmp_path, "3.12\\n")
+    assert training._diffusion_pipe_python_problem(str(dp_dir)) is None
+
+
+def test_python_probe_finds_packages_with_real_python(tmp_path: Path):
+    """The probe script itself runs and only names absent packages."""
+    import subprocess
+    import sys
+
+    out = subprocess.run(
+        [sys.executable, "-c", training._DP_VENV_PROBE],
+        capture_output=True, text=True, check=True,
+    ).stdout.splitlines()
+    assert out[0] == f"{sys.version_info.major}.{sys.version_info.minor}"
+    import importlib.util as u
+    expected = [n for n in ("torch", "torchvision", "torchaudio") if u.find_spec(n) is None]
+    if expected:
+        assert out[1] == "missing:" + ",".join(expected)
+    else:
+        assert len(out) == 1
+
+
 def test_validate_for_run_requires_train_py(project: Project, tmp_path: Path):
     dp_dir = tmp_path / "diffusion-pipe-no-train"
     dp_dir.mkdir()
