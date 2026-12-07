@@ -241,7 +241,13 @@ git clone --recurse-submodules https://github.com/tdrussell/diffusion-pipe diffu
 cd diffusion-pipe
 uv venv --python 3.12
 uv pip install --python .venv/bin/python -r requirements.txt
+# diffusion-pipe imports torchvision and torchaudio but doesn't list them;
+# install builds that match the torch requirements.txt pulled in
+v=$(.venv/bin/python -c 'import torch; print(torch.__version__)')
+uv pip install --python .venv/bin/python torchvision "torchaudio==${v%%+*}" --constraint <(echo "torch==${v%%+*}")
 ```
+
+After a `git pull` in that folder, also run `git submodule update --init --recursive`: train.py imports ComfyUI and other code from the submodules, and a pull doesn't update them. Re-running the installer does both for you.
 
 Then in the Settings tab, point `diffusion_pipe_dir` at that clone and set the Anima DiT, Qwen VAE, and Qwen 3 0.6B text encoder paths (separate download on Huggingface).
 

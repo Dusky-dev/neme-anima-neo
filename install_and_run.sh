@@ -257,6 +257,10 @@ step "6/11  Cloning tdrussell/diffusion-pipe"
 if [[ -d "$DIFFUSION_PIPE_DIR/.git" ]]; then
     info "already present at $DIFFUSION_PIPE_DIR — pulling latest"
     git -C "$DIFFUSION_PIPE_DIR" pull --ff-only || warn "git pull failed (continuing with current checkout)"
+    # A pull doesn't move submodules; train.py imports ComfyUI and others
+    # from them, so a new train.py against old submodules fails to import.
+    git -C "$DIFFUSION_PIPE_DIR" submodule update --init --recursive \
+        || warn "git submodule update failed (continuing with current submodules)"
 else
     git clone --recurse-submodules https://github.com/tdrussell/diffusion-pipe "$DIFFUSION_PIPE_DIR"
 fi
@@ -297,12 +301,36 @@ if [[ -f requirements.txt ]]; then
 else
     warn "no requirements.txt found in $DIFFUSION_PIPE_DIR — skipping (upstream layout may have changed)"
 fi
-# torchvision is required by diffusion-pipe but omitted from some upstream
-# requirements.txt versions; install it explicitly to avoid import errors at
-# training time.
-if ! .venv/bin/python -c "import torchvision" 2>/dev/null; then
-    info "torchvision missing from diffusion-pipe venv — installing…"
-    uv pip install --python .venv/bin/python torchvision
+# torchvision and torchaudio are imported by diffusion-pipe but are not in its
+# requirements.txt (its README has you install torch by hand first). Install
+# whichever is missing, matched to the torch that is already there: a bare
+# `uv pip install torchaudio` would pull the newest build, which no longer
+# declares its torch dependency, so it lands next to a torch it can't load.
+dp_torch="$(.venv/bin/python -c 'import torch; print(torch.__version__)' 2>/dev/null || true)"
+if [[ -z "$dp_torch" ]]; then
+    warn "torch is not importable in diffusion-pipe's venv — skipping torchvision/torchaudio"
+else
+    dp_torch_base="${dp_torch%%+*}"   # 2.9.1+cu128 -> 2.9.1
+    dp_torch_index=()
+    if [[ "$dp_torch" == *+* ]]; then
+        # A local build tag (cu128, cpu, rocm6.4, ...) means torch came from
+        # PyTorch's own index; take the companions from the same one.
+        dp_torch_index=(--extra-index-url "https://download.pytorch.org/whl/${dp_torch#*+}")
+    fi
+    dp_torch_pin="$(mktemp)"
+    echo "torch==$dp_torch_base" >"$dp_torch_pin"
+    if ! .venv/bin/python -c "import torchvision" 2>/dev/null; then
+        info "torchvision missing from diffusion-pipe venv — installing (torch $dp_torch)…"
+        uv pip install --python .venv/bin/python "${dp_torch_index[@]}" \
+            --constraint "$dp_torch_pin" torchvision
+    fi
+    if ! .venv/bin/python -c "import torchaudio" 2>/dev/null; then
+        info "torchaudio missing from diffusion-pipe venv — installing torchaudio==$dp_torch_base…"
+        # torchaudio's version tracks torch's exactly.
+        uv pip install --python .venv/bin/python "${dp_torch_index[@]}" \
+            --constraint "$dp_torch_pin" "torchaudio==$dp_torch_base"
+    fi
+    rm -f "$dp_torch_pin"
 fi
 # deepspeed is the default launcher; verify it landed.
 if [[ ! -x .venv/bin/deepspeed ]] && [[ ! -x venv/bin/deepspeed ]]; then
