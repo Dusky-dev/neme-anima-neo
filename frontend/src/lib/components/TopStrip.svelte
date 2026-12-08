@@ -52,6 +52,13 @@
     }
   });
 
+  // Chip counts: every character's kept frames, plus All and Unsorted.
+  let frameCounts = $derived.by(() => {
+    const totals = framesStore.characterTotals;
+    const all = Object.values(totals).reduce((a, b) => a + b, 0) + framesStore.unsortedTotal;
+    return { ...totals, all, unsorted: framesStore.unsortedTotal };
+  });
+
   function selectCharacterFilter(key: string) {
     viewStore.characterFilter = key;
   }
@@ -110,6 +117,7 @@
           leadingChips={leadingChips}
           activeKey={viewStore.characterFilter}
           onselect={selectCharacterFilter}
+          {frameCounts}
         />
       </div>
     {/if}

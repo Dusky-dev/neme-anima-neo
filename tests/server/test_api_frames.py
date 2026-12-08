@@ -1217,3 +1217,45 @@ async def test_deleting_derivative_clears_only_sidecar(
     assert not spec.exists()
     # Original untouched.
     assert (project_with_frames.kept_dir / f"{name}.png").exists()
+
+
+async def test_list_frames_returns_every_frame_by_default(
+    client, project_with_frames: Project,
+):
+    """No ``limit`` means the whole list: the grid needs every frame for its
+    count, Select all and range-select, and renders the tiles in steps."""
+    for i in range(600):
+        _append_frame(project_with_frames, f"ep03__s000_t001_f{i:06}")
+    body = (await client.get(
+        f"/api/projects/{project_with_frames.slug}/frames",
+    )).json()
+    assert body["count"] == 602
+    assert len(body["items"]) == 602
+    # An explicit window still works.
+    paged = (await client.get(
+        f"/api/projects/{project_with_frames.slug}/frames",
+        params={"offset": 600, "limit": 5},
+    )).json()
+    assert len(paged["items"]) == 2
+
+
+async def test_list_frames_character_totals(
+    client, project_with_frames: Project,
+):
+    """Per-character counts cover every character, ignore the character
+    filter and tag query, and leave orphans to ``unsorted_total``."""
+    project_with_frames.add_character(name="Mio", slug="mio")
+    project_with_frames.add_character(name="Ritsu", slug="ritsu")
+    project_with_frames.save()
+    for i in range(3):
+        _append_frame(project_with_frames, f"ep03__s000_t001_f{i:06}", slug="mio")
+    _append_frame(project_with_frames, "ep03__s000_t001_f000099", slug="ghost")
+    # A frame moved from default to mio counts once, under mio.
+    _append_frame(project_with_frames, "ep01__s000_t001_f000010", slug="mio")
+
+    url = f"/api/projects/{project_with_frames.slug}/frames"
+    expected = {"default": 1, "mio": 4, "ritsu": 0}
+    for params in ({}, {"character_slug": "ritsu"}, {"query": "nomatch"}):
+        body = (await client.get(url, params=params)).json()
+        assert body["character_totals"] == expected
+        assert body["unsorted_total"] == 1

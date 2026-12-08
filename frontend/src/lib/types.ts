@@ -146,6 +146,9 @@ export interface FramesPage {
    *  current character — independent of the active character filter. Drives
    *  whether the top bar shows the "Unsorted" chip. */
   unsorted_total: number;
+  /** Kept frames per character slug in the current source view, independent
+   *  of the character filter and tag query. */
+  character_totals: Record<string, number>;
   items: FrameRecord[];
 }
 

@@ -165,6 +165,51 @@
     }
   }
 
+  // The store holds every frame in the view (it's only metadata), but the
+  // grid renders the tiles in steps: a few thousand at once would make the
+  // tab slow to open. A sentinel below the last tile grows the window as it
+  // comes into view. The window resets only when the view itself changes,
+  // so a same-view refresh (after a move, an upload) keeps the user's place.
+  const RENDER_STEP = 300;
+  let renderCount = $state(RENDER_STEP);
+  let sentinel = $state<HTMLDivElement | undefined>();
+  let sentinelVisible = $state(false);
+  let visibleItems = $derived(framesStore.items.slice(0, renderCount));
+  let moreToRender = $derived(renderCount < framesStore.items.length);
+
+  $effect(() => {
+    framesStore.viewKey; // dep
+    renderCount = RENDER_STEP;
+  });
+
+  $effect(() => {
+    if (!sentinel) return;
+    const io = new IntersectionObserver(
+      (entries) => { sentinelVisible = entries.some((e) => e.isIntersecting); },
+      { rootMargin: "1200px 0px" },
+    );
+    io.observe(sentinel);
+    return () => io.disconnect();
+  });
+
+  // Keep growing while the sentinel stays on screen: after one step the
+  // observer doesn't fire again if the sentinel never left the viewport.
+  $effect(() => {
+    if (!sentinelVisible || !moreToRender) return;
+    const id = requestAnimationFrame(() => {
+      renderCount = Math.min(renderCount + RENDER_STEP, framesStore.items.length);
+    });
+    return () => cancelAnimationFrame(id);
+  });
+
+  // Opening the preview (or arrowing in it) past the rendered window grows
+  // the window, so closing the modal leaves its frame in the grid.
+  $effect(() => {
+    if (previewIndex !== null && previewIndex >= renderCount) {
+      renderCount = Math.ceil((previewIndex + 1) / RENDER_STEP) * RENDER_STEP;
+    }
+  });
+
   let cols = $derived(viewStore.density);
   let filenames = $derived(framesStore.items.map((i) => i.filename));
   // Snapshot the selection on every bump so each FrameThumb sees a stable
@@ -196,7 +241,7 @@
       class="grid gap-2"
       style="grid-template-columns: repeat({cols}, minmax(0, 1fr));"
     >
-      {#each framesStore.items as f, i (f.filename)}
+      {#each visibleItems as f, i (f.filename)}
         <FrameThumb
           frame={f}
           selected={selectedSet.has(f.filename)}
@@ -220,6 +265,11 @@
         </div>
       {/each}
     </div>
+    {#if moreToRender}
+      <div bind:this={sentinel} class="py-6 text-center text-xs text-slate-500">
+        Showing {visibleItems.length.toLocaleString()} of {framesStore.items.length.toLocaleString()} — scroll for more
+      </div>
+    {/if}
   {/if}
 
   {#if dragActive}

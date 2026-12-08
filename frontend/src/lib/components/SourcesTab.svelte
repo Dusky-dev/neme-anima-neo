@@ -17,6 +17,21 @@
   // what each per-video ref strip renders. Sourced from viewStore so the
   // selection survives navigating away and back to this tab.
   let activeCharacter = $derived(projectsStore.activeCharacter);
+
+  // Kept frames per character, shown on the chips next to the reference
+  // count, so a character short on frames (needs more refs) stands out.
+  // One item is enough: the totals cover the whole project either way.
+  let frameCounts = $state<Record<string, number> | undefined>();
+  $effect(() => {
+    const slug = projectsStore.active?.slug;
+    projectsStore.active?.characters.length; // dep: refetch on add/delete
+    if (!slug) return;
+    let stale = false;
+    api.listFrames(slug, { limit: 1 })
+      .then((page) => { if (!stale) frameCounts = page.character_totals; })
+      .catch(() => { if (!stale) frameCounts = undefined; });
+    return () => { stale = true; };
+  });
   let activeRefs = $derived(activeCharacter?.refs ?? []);
 
   async function pickVideoFolder() {
@@ -209,6 +224,7 @@
         editable
         activeKey={viewStore.activeCharacterSlug}
         onselect={selectCharacter}
+        {frameCounts}
       />
     </div>
 
