@@ -297,6 +297,7 @@ def _run_batch_inner(
 ) -> BatchState:
     from neme_anima.pipeline import (
         _maybe_delete_rejected_for_stem,
+        _no_refs_reason,
         _preserve_set_from_refs_by_slug,
         _refs_by_character,
         _release_pipeline_models,
@@ -366,7 +367,8 @@ def _run_batch_inner(
             fail(stem, step, f"source missing: {project.sources[idx].path}")
             continue
         if not any(_refs_by_character(project, idx).values()):
-            fail(stem, step, "no character has effective references for this video")
+            fail(stem, step, "no character has effective references for this "
+                 f"source: {_no_refs_reason(project, idx)}")
             continue
         # Consent check: a video whose identify never started may have been
         # extracted and curated on its own since the user agreed to this

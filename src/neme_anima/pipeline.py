@@ -423,7 +423,7 @@ def _run_extract_inner(
         if not any(refs_by_slug.values()):
             raise ValueError(
                 f"no character has effective references for {video_path.name}: "
-                "every character is either empty or fully opted-out"
+                f"{_no_refs_reason(project, source_idx)}"
             )
 
         writer = OutputWriter(project=project, video_stem=video_stem)
@@ -734,6 +734,22 @@ def _save_one_rejected_sample(
     writer.write_rejected(rec, cropped.image_rgb)
 
 
+def _no_refs_reason(project: Project, source_idx: int) -> str:
+    """Why no character can identify anything on this source."""
+    missing = sorted({
+        Path(r).name
+        for c in project.characters
+        for r in project.effective_refs_for(source_idx, character_slug=c.slug)
+        if not Path(r).is_file()
+    })
+    if missing:
+        return (
+            "reference images are missing on disk (deleted or moved outside "
+            f"the app): {', '.join(missing)}. Re-add them in the Sources tab"
+        )
+    return "every character is either empty or fully opted-out"
+
+
 def _refs_by_character(project: Project, source_idx: int) -> dict[str, list[Path]]:
     """Build the ``{character_slug: [ref Path, ...]}`` map the router needs.
 
@@ -955,8 +971,8 @@ def _run_rerun_inner(
         refs_by_slug = _refs_by_character(project, source_idx)
         if not any(refs_by_slug.values()):
             raise ValueError(
-                "no character has effective references — every character is "
-                "either empty or fully opted-out for this source"
+                "no character has effective references for this source: "
+                f"{_no_refs_reason(project, source_idx)}"
             )
 
         writer = OutputWriter(project=project, video_stem=video_stem)
