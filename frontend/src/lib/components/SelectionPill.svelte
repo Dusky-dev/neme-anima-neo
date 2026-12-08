@@ -292,7 +292,7 @@
         >Characters ▾</button>
         {#if charactersOpen}
           <div
-            class="absolute top-full mt-1 left-0 bg-ink-900 border border-ink-700 rounded-lg shadow-xl py-1 min-w-[14rem] z-50"
+            class="absolute top-full mt-1 right-0 bg-ink-900 border border-ink-700 rounded-lg shadow-xl py-1 min-w-[14rem] max-w-[20rem] z-50"
             role="menu"
           >
             <div class="px-3 py-1 text-[10px] uppercase tracking-wide text-slate-500 border-b border-ink-800 mb-1">

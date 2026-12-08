@@ -60,7 +60,7 @@
   async function deletePreviewFrame(filename: string) {
     const slug = projectsStore.active?.slug;
     if (!slug) return;
-    // Same confirm style as the bulk delete in ActionBar.
+    // Same confirm style as the bulk delete in SelectionPill.
     if (!confirm("Delete this frame? This removes it from the dataset.")) return;
     const wasAt = framesStore.items.findIndex((i) => i.filename === filename);
     try {

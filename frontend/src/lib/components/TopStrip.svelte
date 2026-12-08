@@ -57,24 +57,24 @@
   }
 </script>
 
-<!-- Top bar uses flex-wrap so when the window narrows the children
-     wrap onto additional rows instead of overflowing. The min-h is
-     dropped (no longer a strict single-row constraint), and a small
-     row gap keeps stacked rows from butting against each other. -->
+<!-- Top bar: a left column (project pills + character filter chips) and a
+     right cluster (frame actions, view tabs, density, queue). The left
+     column grows and shrinks (basis 16rem) and wraps its chips inside
+     itself, so more characters add rows on the left instead of pushing the
+     right cluster down. Only when the window is too narrow for 16rem plus
+     the right cluster does the right cluster take a row of its own. Items
+     align to the top so the right cluster stays put as chip rows are added. -->
 <header class="sticky top-0 z-30 px-4 py-3 bg-ink-950/95 backdrop-blur-sm border-b border-ink-700">
-  <div class="flex flex-wrap items-center gap-x-3 gap-y-2 bg-ink-950 border border-ink-700 rounded-xl px-4 py-2.5 shadow-md">
-    <!-- Left cluster: brand dot + project pills + (when applicable) the
-         character filter strip. Wrapped in its own flex container so the
-         filter strip rides next to ProjectPills and breaks together when
-         the row gets tight. -->
-    <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+  <div class="flex flex-wrap items-start gap-x-3 gap-y-2 bg-ink-950 border border-ink-700 rounded-xl px-4 py-2.5 shadow-md">
+    <!-- Left column: project pills + (when applicable) the character filter
+         strip, which wraps chip by chip within the column's width. -->
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-2 flex-[1_1_16rem] min-w-0">
       <ProjectPills {onopenCreate} {onopenDelete} />
       {#if showCharacterFilter}
         <!-- Small left padding (pl-2) separates the filter chips from the
-             project pills' "+" button. The strip itself wraps internally
-             via flex-wrap so a project with many characters splits
-             cleanly. -->
-        <div class="pl-2">
+             project pills' "+" button. min-w-0 lets the strip shrink so it
+             wraps chip by chip instead of moving as a block. -->
+        <div class="pl-2 min-w-0 max-w-full">
           <CharacterStrip
             leadingChips={leadingChips}
             activeKey={viewStore.characterFilter}
@@ -84,15 +84,10 @@
       {/if}
     </div>
 
-    <!-- Spacer pushes the right cluster (action bar + view tabs + density
-         + queue) to the far edge on wide screens. On narrow screens it
-         collapses to zero width and the right cluster wraps to the next
-         row underneath the project/filter cluster. -->
-    <div class="flex-1 min-w-0"></div>
-
-    <!-- Right cluster: action bar + view tabs + density + queue pill.
-         Allowed to wrap as a unit so they don't get truncated mid-control. -->
-    <div class="flex flex-wrap items-center gap-x-3 gap-y-2 justify-end">
+    <!-- Right cluster: action bar + view tabs + density + queue pill, kept
+         at the right edge. It can still wrap inside itself on narrow windows
+         rather than overflow. -->
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-2 justify-end ml-auto">
       <ActionBar />
       <ViewTabs />
       <DensitySlider />
@@ -126,7 +121,7 @@
   </div>
   <!-- Selection actions float on the header's bottom edge, out of the
        flex rows above, so appearing never moves a control or the grid. -->
-  <div class="absolute top-full left-1/2 -translate-x-1/2 -translate-y-1/2 z-40 w-max max-w-[calc(100vw-2rem)] whitespace-nowrap">
+  <div class="absolute top-full left-1/2 -translate-x-1/2 -translate-y-1/2 z-40 w-max max-w-[calc(100vw-2rem)]">
     <SelectionPill {onopenRegex} />
   </div>
 </header>
