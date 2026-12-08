@@ -112,11 +112,21 @@ class ExtractionCacheMeta:
             return False
         if list(pages or []) != list(self.pages):
             return False
+        if self.pages:
+            # A page scan runs only the detector, on every page: scene,
+            # track and frame-stride settings (for videos) don't apply.
+            return all(
+                self.detect.get(k) == v for k, v in asdict(t.detect).items()
+                if k not in _PAGE_SCAN_IGNORED_DETECT_FIELDS
+            )
         return (
             _section_matches(self.scene, asdict(t.scene), SceneConfig)
             and _section_matches(self.detect, asdict(t.detect), DetectConfig)
             and _section_matches(self.track, asdict(t.track), TrackConfig)
         )
+
+
+_PAGE_SCAN_IGNORED_DETECT_FIELDS = frozenset({"frame_stride"})
 
 
 def _normalize_segments(segs: list) -> list[tuple[float, float]]:

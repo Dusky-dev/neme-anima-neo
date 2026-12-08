@@ -354,3 +354,23 @@ def test_kept_records_carry_the_identification_distance(
     stubbed_pipeline.run_extract(project=project, source_idx=0, release_models=False)
     kept = [r for r in MetadataLog(project.metadata_path).iter_records() if r.kept]
     assert kept and all(r.ccip_distance == pytest.approx(0.1) for r in kept)
+
+
+def test_scan_pages_cache_ignores_video_only_settings(scanned):
+    """A page scan uses only the detector thresholds: changing scene, track
+    or frame-stride settings (for the project's videos) must not send the
+    user back to a full re-detection of every manga source."""
+    from dataclasses import replace
+
+    project, _w, _tr, thresholds = scanned
+    changed = replace(
+        thresholds,
+        scene=replace(thresholds.scene, threshold=thresholds.scene.threshold + 5),
+        track=replace(thresholds.track, track_thresh=0.9),
+        detect=replace(thresholds.detect, frame_stride=thresholds.detect.frame_stride + 3),
+    )
+    assert cache_state(project=project, video_stem="Vol.01",
+                       current_thresholds=changed) == "current"
+    stricter = replace(thresholds, detect=replace(thresholds.detect, person_score_min=0.9))
+    assert cache_state(project=project, video_stem="Vol.01",
+                       current_thresholds=stricter) == "stale"
