@@ -24,7 +24,7 @@
     if (!slug) return;
     const current = projectsStore.active?.source_root ?? "";
     const folder = prompt(
-      "Paste an absolute folder path. All video files (.mkv, .mp4, .webm, …) and comic archives (.cbz, .zip) in it will be added.",
+      "Paste an absolute folder path. All video files (.mkv, .mp4, .webm, …) and .cbz comic archives in it will be added (add a .zip or a folder of pages with + Manga).",
       current,
     );
     if (!folder) return;
@@ -158,7 +158,7 @@
           type="button"
           onclick={reimport}
           disabled={importing}
-          title="Re-scan {projectsStore.active.source_root} for missing videos"
+          title="Re-scan {projectsStore.active.source_root} for missing sources"
           class="px-3 py-1.5 text-xs rounded bg-ink-800 hover:bg-ink-700 text-slate-300 border border-ink-700 disabled:opacity-50 flex-shrink-0"
         >Reimport</button>
       {/if}
@@ -202,7 +202,7 @@
 
   {#if projectsStore.active}
     <p class="text-[10px] uppercase text-slate-500 tracking-wide mb-2">
-      characters — refs and per-video opt-outs are scoped to the active one
+      characters — refs and per-source opt-outs are scoped to the active one
     </p>
     <div class="mb-4">
       <CharacterStrip
@@ -214,7 +214,7 @@
 
     {#if activeRefs.length > 0 && activeCharacter}
       <p class="text-[10px] uppercase text-slate-500 tracking-wide mb-2">
-        {activeCharacter.name}'s references — apply to every video by default
+        {activeCharacter.name}'s references — apply to every source by default
       </p>
       <div class="bg-ink-950 border border-ink-700 rounded-xl px-3 py-2.5 flex items-center gap-2 mb-4">
         <span class="text-[10px] uppercase text-slate-600 tracking-wide w-24">Refs ({activeRefs.length})</span>

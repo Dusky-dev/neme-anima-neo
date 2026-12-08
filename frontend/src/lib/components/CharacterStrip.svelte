@@ -57,7 +57,7 @@
   async function deleteCharacter(slug: string, name: string) {
     if (!confirm(
       `Delete character "${name}"?\n\n` +
-      "This drops their reference images and their per-video opt-outs. " +
+      "This drops their reference images and their per-source opt-outs. " +
       "Frames already routed to them stay on disk but become 'unsorted'."
     )) return;
     const projectSlug = projectsStore.active?.slug;
