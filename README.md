@@ -76,7 +76,19 @@ What to expect, from a test on six painted comic pages converted to greyscale (P
 - **Tags.** WD14 tags these crops `greyscale` and, where it sees them, `comic`, `thought bubble`, `english text` and `border`. Crops often include speech bubbles. Put tags you don't want in the dataset on the tag blacklist, or keep `greyscale`/`monochrome` and use them as a style token.
 - **Resolution.** Crops are resized to 1024 on their longest side, so a small figure from a low-resolution scan is upscaled and looks soft. Use the highest-resolution scans you have.
 
-Only tested on that western comic. Screentoned black-and-white manga hasn't been tested and may detect and match differently.
+A larger test on the same comic: 197 figures from six episodes, converted to greyscale (the last row uses the colour originals) and labelled by hand. References were two crops per character from three episodes, and results were measured on the other three (89 figures: 65 of the four main characters, 24 others). The figures are medians over ten random reference pairs, with the range in brackets.
+
+| Pages, references | Characters set up | Target kept | Wrong keeps |
+|---|---|---|---|
+| greyscale, cropped from the pages | the target only | 98% [83–100] | 38 [33–49] |
+| greyscale, cropped from the pages | all four | target's 27 of 29; 75% of all four | 38 [27–49], 14 of them as the target |
+| colour, from the colour pages | the target only | 88% [72–93] | 26 [15–36] |
+
+- Most wrong keeps are other recurring characters and side characters. Setting up every recurring character is the biggest win: in the second row, wrong keeps given to the target fall from 38 to 14, while the target keeps 27 of its 29.
+- The default limit (0.20) is loose for this comic even in colour, so don't skip the Frames tab check. Lowering **body_max_distance_loose** to 0.12 roughly halves wrong keeps on greyscale pages, but drops a quarter of the target's figures.
+- Which reference images you pick matters: with the target alone, wrong keeps ranged from 33 to 49 across the ten pairs. In a separate run, two crops from one page, where several characters wear similar red outfits and hats, attracted most of the wrong keeps. Prefer references that show only the character, in their usual outfit.
+
+Screentoned black-and-white manga hasn't been tested and may detect and match differently.
 
 ## Requirements
 
