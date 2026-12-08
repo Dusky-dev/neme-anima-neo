@@ -2,6 +2,8 @@
   import { framesStore } from "$lib/stores/frames.svelte";
   import { viewStore } from "$lib/stores/view.svelte";
   import { filenamesAtOrAbove, type FrameSort } from "$lib/frameSort";
+  import { evenSpread, outsideSpread } from "$lib/frameSpread";
+  import { projectsStore } from "$lib/stores/projects.svelte";
 
   let count = $derived.by(() => {
     framesStore.selectionVersion; // reactive dependency
@@ -25,6 +27,20 @@
   let distanceMin = $state<number | null>(null);
   let distanceMatches = $derived(filenamesAtOrAbove(framesStore.items, distanceMin));
   let distanceSort = $derived(viewStore.frameSort !== "added");
+
+  // ---- even spread (trim a character to N varied frames) ----
+  // "Select N" picks N frames spread evenly through the story (closest
+  // match in each stretch); "Select the other M" picks the rest, so Delete
+  // trims the view to that spread. Per character only: in "All" or
+  // "Unsorted" of a multi-character project N would mix characters.
+  let spreadN = $state<number | null>(null);
+  let multiCharacter = $derived((projectsStore.active?.characters.length ?? 0) > 1);
+  let spreadEnabled = $derived(
+    !multiCharacter
+      || (viewStore.characterFilter !== "all" && viewStore.characterFilter !== "unsorted"),
+  );
+  let spreadKeep = $derived(spreadEnabled ? evenSpread(framesStore.items, spreadN) : []);
+  let spreadRest = $derived(spreadEnabled ? outsideSpread(framesStore.items, spreadN) : []);
 
   function toggleSelectAll() {
     if (allSelected) framesStore.clear();
@@ -167,5 +183,41 @@
         >Select {distanceMatches.length.toLocaleString()}</button>
       </div>
     {/if}
+
+    <div
+      class="h-7 inline-flex items-center gap-1 bg-ink-900 border border-ink-700 rounded-full pl-3 pr-1 text-xs text-slate-400 {spreadEnabled ? '' : 'opacity-50'}"
+      title={spreadEnabled
+        ? "Even spread: N frames taken evenly through the story (by source, then page or frame), " +
+          "the closest match from each stretch.\n" +
+          "Select N to review or export them; select the others to Delete them and trim to N.\n" +
+          "Unscored (hand-added) frames are never picked or removed."
+        : "Pick one character's chip first: the spread is per character."}
+    >
+      <span>spread</span>
+      <input
+        type="number"
+        step="1"
+        min="1"
+        placeholder="500"
+        bind:value={spreadN}
+        disabled={!spreadEnabled}
+        aria-label="Number of frames to keep in an even spread"
+        class="w-14 bg-transparent border-0 outline-none text-slate-200 placeholder:text-slate-600 tabular-nums"
+      />
+      <button
+        type="button"
+        disabled={spreadKeep.length === 0}
+        onclick={() => framesStore.selectOnly(spreadKeep)}
+        title="Select the frames the spread keeps"
+        class="h-5 px-2 rounded-full bg-ink-800 text-slate-200 hover:bg-ink-700 btn-disabled tabular-nums"
+      >Select {spreadKeep.length.toLocaleString()}</button>
+      <button
+        type="button"
+        disabled={spreadRest.length === 0}
+        onclick={() => framesStore.selectOnly(spreadRest)}
+        title="Select every other scored frame — Delete then trims this character to the spread"
+        class="h-5 px-2 rounded-full bg-ink-800 text-slate-200 hover:bg-ink-700 btn-disabled tabular-nums"
+      >Other {spreadRest.length.toLocaleString()}</button>
+    </div>
   </div>
 {/if}
