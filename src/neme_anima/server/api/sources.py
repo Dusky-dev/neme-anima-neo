@@ -83,10 +83,10 @@ async def add_sources(
             skip(p, str(e))
             continue
         resolved = str(normalized.resolve())
+        if not normalized.exists():
+            skip(resolved, "not found")
+            continue
         if body.manga:
-            if not normalized.exists():
-                skip(resolved, "not found")
-                continue
             if normalized.suffix.lower() in UNSUPPORTED_COMIC_EXTENSIONS:
                 skip(resolved, f"{normalized.suffix} isn't supported: extract it to a "
                      "folder of images (or repack it as .cbz) first")

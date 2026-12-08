@@ -44,6 +44,19 @@ async def test_add_source(client, project: Project, tmp_path: Path):
     assert len(reloaded.sources) == 1
 
 
+async def test_add_source_refuses_a_path_that_does_not_exist(
+    client, project: Project, tmp_path: Path,
+):
+    """A typo'd path used to be added and only failed at Extract."""
+    missing = tmp_path / "ep99.mkv"
+    resp = await client.post(
+        f"/api/projects/{project.slug}/sources", json={"paths": [str(missing)]},
+    )
+    body = resp.json()
+    assert body["added"] == [] and body["reasons"][str(missing.resolve())] == "not found"
+    assert Project.load(project.root).sources == []
+
+
 async def test_add_source_skips_duplicates(client, project: Project, tmp_path: Path):
     vid = tmp_path / "ep01.mkv"
     vid.write_bytes(b"")
