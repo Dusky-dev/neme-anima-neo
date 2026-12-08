@@ -311,3 +311,51 @@ def test_compute_core_tags_excludes_crop_derivatives(tmp_path: Path):
     assert report.corpus_size == 4, report.corpus_size
     tag_names = [t for t, _ in report.tags]
     assert "blue_eyes" in tag_names
+
+
+def test_blacklist_matches_space_form_captions(tmp_path: Path):
+    """The tagger writes tags with spaces (``looking at viewer``) while the
+    blacklist is in underscore form — both forms must match."""
+    project = Project.create(tmp_path / "p", name="show")
+    for i in range(3):
+        _seed_kept_frame(
+            project, filename=f"ep01__{i}",
+            character_slug=DEFAULT_CHARACTER_SLUG,
+            tags="1girl, solo, looking at viewer, open mouth, "
+                 "speech bubble, monochrome, upper body, Red Hair",
+        )
+    report = compute_core_tags(
+        project=project, character_slug=DEFAULT_CHARACTER_SLUG,
+    )
+    # Suggested tags are returned exactly as written in the captions —
+    # staging prunes by these strings.
+    assert [t for t, _ in report.tags] == ["Red Hair"]
+    assert set(report.blacklisted) == {
+        "1girl", "solo", "looking at viewer", "open mouth",
+        "speech bubble", "monochrome", "upper body",
+    }
+
+
+def test_custom_space_form_blacklist_matches_underscore_captions(tmp_path: Path):
+    project = Project.create(tmp_path / "p", name="show")
+    _seed_kept_frame(project, filename="ep01__a",
+                     character_slug=DEFAULT_CHARACTER_SLUG,
+                     tags="blue_eyes, Open_Mouth")
+    report = compute_core_tags(
+        project=project, character_slug=DEFAULT_CHARACTER_SLUG,
+        blacklist=("open mouth",),
+    )
+    assert [t for t, _ in report.tags] == ["blue_eyes"]
+    assert report.blacklisted == ("Open_Mouth",)
+
+
+def test_default_blacklist_covers_manga_and_framing_tags():
+    for tag in ("speech_bubble", "english_text", "comic", "monochrome",
+                "greyscale", "2girls", "multiple_girls", "solo_focus",
+                "upper_body", "cowboy_shot", "full_body", "portrait"):
+        assert tag in DEFAULT_BLACKLIST
+
+
+def test_default_blacklist_has_no_duplicates_after_normalising():
+    normed = [t.lower().replace("_", " ") for t in DEFAULT_BLACKLIST]
+    assert len(normed) == len(set(normed))

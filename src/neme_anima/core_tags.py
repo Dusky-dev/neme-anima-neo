@@ -23,35 +23,55 @@ from neme_anima.storage.metadata import MetadataLog
 from neme_anima.storage.project import Project
 from neme_anima.tag import split_sidecar
 
-# Tags that describe pose/setting/composition rather than character identity.
-# They commonly clear the per-character frequency bar (most shots have a
-# subject in some pose with some background) but pruning them would damage
-# training because those traits are exactly what we want the LoRA to learn
-# to vary. Mirrors anime2sd's blacklist; keep it tight — adding too much
-# silently swallows real character traits.
+# Tags that never describe *who* a character is: pose, expression, framing,
+# background, how many people are in the shot, and page furniture from
+# manga/comics (text, speech bubbles, monochrome). They easily clear the
+# per-character frequency bar — most crops are an upper-body shot of one
+# person, and every manga page is greyscale with text on it — but pruning
+# them would make the trigger word absorb them and strip vocabulary the
+# LoRA needs to vary. Keep appearance (hair, eyes, clothing, body) out of
+# this list: those are exactly the traits core-tag pruning is for.
+#
+# Written in the tagger's underscore form; matching ignores case and
+# treats ``_`` and space as the same, so ``looking at viewer`` in a
+# caption matches ``looking_at_viewer`` here.
 DEFAULT_BLACKLIST: tuple[str, ...] = (
-    "solo",
-    "1girl",
-    "1boy",
-    "looking_at_viewer",
-    "simple_background",
-    "white_background",
-    "smile",
-    "open_mouth",
-    "closed_mouth",
-    "blush",
-    "standing",
-    "sitting",
-    "looking_back",
-    "from_side",
-    "from_behind",
-    "from_above",
-    "from_below",
-    "indoors",
-    "outdoors",
-    "day",
-    "night",
+    # how many people / who the shot is about
+    "solo", "1girl", "1boy", "1other",
+    "2girls", "3girls", "4girls", "5girls", "6+girls", "multiple_girls",
+    "2boys", "3boys", "4boys", "6+boys", "multiple_boys",
+    "solo_focus", "male_focus", "multiple_views",
+    # pose / gaze / expression
+    "looking_at_viewer", "facing_viewer", "looking_back",
+    "smile", "open_mouth", "closed_mouth", "blush",
+    "standing", "sitting",
+    # camera angle and framing
+    "from_side", "from_behind", "from_above", "from_below",
+    "upper_body", "cowboy_shot", "full_body", "portrait", "close-up",
+    "out_of_frame", "head_out_of_frame", "feet_out_of_frame",
+    # setting and background
+    "indoors", "outdoors", "day", "night",
+    "simple_background", "white_background", "grey_background",
+    "black_background", "gradient_background", "blurry_background",
+    "transparent_background", "two-tone_background",
+    # manga / comic page furniture
+    "comic", "4koma", "2koma", "silent_comic",
+    "monochrome", "greyscale", "spot_color", "halftone", "limited_palette",
+    "speech_bubble", "thought_bubble", "text_focus",
+    "english_text", "chinese_text", "korean_text", "sound_effects",
+    "spoken_ellipsis", "spoken_question_mark", "spoken_exclamation_mark",
+    "spoken_heart", "...", "!", "?", "!?",
+    "motion_lines", "speed_lines", "emphasis_lines", "notice_lines",
+    "border", "white_border", "outside_border", "letterboxed",
+    # credits and marks drawn on the image
+    "artist_name", "character_name", "copyright_name", "signature",
+    "watermark", "dated", "twitter_username", "patreon_username",
 )
+
+
+def _normalise_tag(tag: str) -> str:
+    """Comparison key for a tag: case-folded, ``_`` and space the same."""
+    return tag.strip().lower().replace("_", " ")
 
 
 @dataclass(frozen=True)
@@ -158,14 +178,14 @@ def compute_core_tags(
         for tag in set(_parse_tags(danbooru)):
             counter[tag] += 1
 
-    blacklisted_set = set(blacklist)
+    blacklisted_set = {_normalise_tag(t) for t in blacklist}
     above_threshold = []
     blacklisted_hits = []
     for tag, count in counter.most_common():
         freq = count / corpus_size
         if freq < threshold:
             break  # most_common is sorted desc, so no later tag can pass
-        if tag in blacklisted_set:
+        if _normalise_tag(tag) in blacklisted_set:
             blacklisted_hits.append(tag)
             continue
         above_threshold.append((tag, freq))
