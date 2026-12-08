@@ -202,3 +202,13 @@ def test_concurrent_calls_adopt_each_file_once(tmp_path: Path):
     lines = p.metadata_path.read_text().strip().splitlines()
     assert len(lines) == 30
     assert sorted(f.name for f in p.kept_dir.iterdir()) == sorted(f"x{i}.png" for i in range(30))
+
+
+def test_a_file_dated_in_the_future_is_not_held_back(tmp_path: Path):
+    """Unzipped archives and NAS copies can carry an mtime ahead of this
+    clock; waiting for it to "settle" would hide the file for hours."""
+    p = _project(tmp_path)
+    _img(p.kept_dir / "from_zip.png")
+    future = time.time() + 3 * 3600
+    os.utime(p.kept_dir / "from_zip.png", (future, future))
+    assert adopt_untracked_kept(p) == ["from_zip"]

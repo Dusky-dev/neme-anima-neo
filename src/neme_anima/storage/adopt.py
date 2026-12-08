@@ -79,9 +79,12 @@ def adopt_untracked_kept(project: Project) -> list[str]:
 
 def _settled(f: Path, now: float) -> bool:
     try:
-        return now - f.stat().st_mtime >= SETTLE_SECONDS
+        age = now - f.stat().st_mtime
     except OSError:
         return False
+    # A date in the future (unzipped archive, NAS clock skew) isn't a file
+    # being written right now; don't hide it until this clock catches up.
+    return age >= SETTLE_SECONDS or age < -SETTLE_SECONDS
 
 
 def _adopt(project: Project) -> list[str]:
