@@ -41,7 +41,7 @@
     const slug = projectsStore.active?.slug;
     if (!slug) return;
     const path = prompt(
-      "Paste the absolute path of a manga volume or chapter: a folder of page images (.png, .jpg, .webp, …) or a .cbz / .zip archive.",
+      "Paste the absolute path of a manga volume or chapter: a folder of page images (.png, .jpg, .webp, .avif, .jxl, .tif, …) or a .cbz / .zip archive.",
       "",
     );
     if (!path) return;
@@ -73,7 +73,7 @@
   async function uploadImageFiles(files: File[]) {
     const slug = projectsStore.active?.slug;
     if (!slug || files.length === 0) return;
-    const images = files.filter((f) => f.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp)$/i.test(f.name));
+    const images = files.filter((f) => f.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp|avif|jxl|tiff?|jp2)$/i.test(f.name));
     if (images.length === 0) {
       toasts.info("No image files in the drop.");
       return;
@@ -193,7 +193,7 @@
     <input
       bind:this={fileInput}
       type="file"
-      accept="image/*"
+      accept="image/*,.jxl,.avif,.tif,.tiff,.jp2"
       multiple
       class="hidden"
       onchange={handleImagePick}

@@ -880,9 +880,11 @@ def _process_uploaded_image(
     """
     from PIL import Image, ImageOps
 
+    from neme_anima.imageformats import to_rgb
+
     with Image.open(io.BytesIO(data)) as im:
         im = ImageOps.exif_transpose(im)
-        im = im.convert("RGB")
+        im = to_rgb(im)
         if max(im.width, im.height) > MAX_UPLOAD_LONGEST_SIDE:
             scale = MAX_UPLOAD_LONGEST_SIDE / max(im.width, im.height)
             new_size = (max(1, int(im.width * scale)),

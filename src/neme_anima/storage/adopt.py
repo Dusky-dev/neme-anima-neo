@@ -12,9 +12,11 @@ gets, so every view agrees again.
   which the Frames tab shows under "Unsorted" until the user moves it.
 - ``video_stem`` is ``custom_uploads``, like a UI upload: an adopted file is
   never wiped by a video's Extract, which keeps untracked files too.
-- ``.jpg`` / ``.jpeg`` / ``.webp`` are converted to PNG (the image, crop,
-  dedup and delete paths are PNG-only); the original is removed only once
-  the PNG is written. A JPEG next to a PNG of the same name is left alone.
+- Every other readable format (``.jpg``, ``.webp``, ``.avif``, ``.jxl``,
+  ``.tif`` …, see :mod:`neme_anima.imageformats`) is converted to PNG (the
+  image, crop, dedup and delete paths are PNG-only); the original is removed
+  only once the PNG is written. A JPEG next to a PNG of the same name is
+  left alone.
 - Captions (``.txt``) are never read or written.
 - A file modified in the last :data:`SETTLE_SECONDS`, or one that can't be
   decoded yet, is skipped and picked up on a later call. Extract and
@@ -32,13 +34,14 @@ import threading
 import time
 from pathlib import Path
 
+from neme_anima.imageformats import READABLE_EXTENSIONS, to_rgb
 from neme_anima.storage.metadata import FrameRecord, MetadataLog
 from neme_anima.storage.project import CROP_SUFFIX, Project
 
 # Not a slug any character can get (slugs are [a-z0-9-]).
 UNSORTED_SLUG = "__unsorted__"
 CUSTOM_VIDEO_STEM = "custom_uploads"
-_CONVERTIBLE = (".jpg", ".jpeg", ".webp")
+_CONVERTIBLE = READABLE_EXTENSIONS - {".png"}
 SETTLE_SECONDS = 3.0
 _LOCK = threading.Lock()
 
@@ -49,7 +52,7 @@ def _to_png(src: Path, dest: Path) -> tuple[int, int] | None:
     tmp = dest.with_name(f".{dest.name}.{os.getpid()}.tmp")
     try:
         with Image.open(src) as im:
-            im = im.convert("RGB")
+            im = to_rgb(im)
             im.save(tmp, format="PNG")
             size = im.size
         os.replace(tmp, dest)

@@ -24,6 +24,7 @@ from PIL import Image
 
 from neme_anima.config import IdentifyConfig
 from neme_anima.detect import Detection
+from neme_anima.imageformats import to_rgb
 from neme_anima.track import Tracklet
 from neme_anima.video import Video
 
@@ -103,7 +104,7 @@ class Identifier:
             raise ValueError("No reference images provided")
         for p in paths:
             p = Path(p)
-            img = Image.open(p).convert("RGB")
+            img = to_rgb(Image.open(p))
             feat = ccip_extract_feature(img)
             self._ref_features.append(feat)
             self._ref_paths.append(p)

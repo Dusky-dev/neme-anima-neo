@@ -697,6 +697,7 @@ class Project:
         character = self._resolve_character(character_slug)
         refs_dir = self.root / "refs"
         refs_dir.mkdir(parents=True, exist_ok=True)
+        filename, data = _browser_viewable_ref(filename, data)
         dest = self._unique_ref_path(filename)
         dest.write_bytes(data)
         r = RefImage(
@@ -854,3 +855,27 @@ class Project:
     def training_state_path(self) -> Path:
         """Where the live runner persists its state across server restarts."""
         return self.training_dir / "state.json"
+
+
+def _browser_viewable_ref(filename: str, data: bytes) -> tuple[str, bytes]:
+    """Refs are served to the browser as stored. A format most browsers can't
+    show (JPEG XL, TIFF, JPEG 2000) is stored as PNG instead, under the same
+    name with ``.png``. Anything else, or bytes that don't decode, is kept
+    as given."""
+    import io
+
+    from PIL import Image
+
+    from neme_anima.imageformats import BROWSER_EXTENSIONS, READABLE_EXTENSIONS, to_rgb
+
+    suffix = Path(filename).suffix.lower()
+    if suffix in BROWSER_EXTENSIONS or suffix not in READABLE_EXTENSIONS:
+        return filename, data
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            out = io.BytesIO()
+            to_rgb(im).save(out, format="PNG")
+    except Exception:  # noqa: BLE001 — not an image after all: keep the bytes
+        return filename, data
+    return f"{Path(filename).stem or 'ref'}.png", out.getvalue()
+
