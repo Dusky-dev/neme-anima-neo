@@ -7,6 +7,7 @@
   import DensitySlider from "./DensitySlider.svelte";
   import ProjectPills from "./ProjectPills.svelte";
   import QueuePill from "./QueuePill.svelte";
+  import SelectionPill from "./SelectionPill.svelte";
   import ViewTabs from "./ViewTabs.svelte";
 
   type Props = {
@@ -92,7 +93,7 @@
     <!-- Right cluster: action bar + view tabs + density + queue pill.
          Allowed to wrap as a unit so they don't get truncated mid-control. -->
     <div class="flex flex-wrap items-center gap-x-3 gap-y-2 justify-end">
-      <ActionBar {onopenRegex} />
+      <ActionBar />
       <ViewTabs />
       <DensitySlider />
       <!-- Grid fit toggle, paired with the density slider. Off = thumbnails
@@ -122,5 +123,10 @@
       </button>
       <QueuePill />
     </div>
+  </div>
+  <!-- Selection actions float on the header's bottom edge, out of the
+       flex rows above, so appearing never moves a control or the grid. -->
+  <div class="absolute top-full left-1/2 -translate-x-1/2 -translate-y-1/2 z-40 w-max max-w-[calc(100vw-2rem)] whitespace-nowrap">
+    <SelectionPill {onopenRegex} />
   </div>
 </header>
