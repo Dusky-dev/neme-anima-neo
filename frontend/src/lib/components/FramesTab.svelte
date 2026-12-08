@@ -120,7 +120,7 @@
     if (!slug) return;
     const all = Array.from(ev.dataTransfer?.files ?? []);
     const images = all.filter(
-      (f) => f.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp)$/i.test(f.name),
+      (f) => f.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp|avif|jxl|tiff?|jp2)$/i.test(f.name),
     );
     if (images.length === 0) return;
 

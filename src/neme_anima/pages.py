@@ -21,7 +21,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"})
+from neme_anima.imageformats import READABLE_EXTENSIONS, to_rgb
+
+IMAGE_EXTENSIONS = READABLE_EXTENSIONS
 ARCHIVE_EXTENSIONS = frozenset({".cbz", ".zip"})
 # Comic formats we can't read (no rar / 7z / PDF / EPUB dependency). Refused
 # with a hint instead of falling through to the video decoder.
@@ -93,7 +95,7 @@ class PageSequence:
         else:
             img = Image.open(self.path / name)
             img.load()
-        return np.asarray(img.convert("RGB"), dtype=np.uint8)
+        return np.asarray(to_rgb(img), dtype=np.uint8)
 
     def get(self, idx: int) -> np.ndarray:
         if idx < 0 or idx >= self.num_frames:
