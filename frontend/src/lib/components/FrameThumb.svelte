@@ -292,6 +292,17 @@
     {frame.video_stem} · {isUnscored(frame) ? "unscored" : `dist ${frame.ccip_distance.toFixed(3)}`}
   </span>
 
+  <!-- Match distance (bottom-right), always visible while the grid is sorted
+       by distance so the user can read off where strays start and pick a
+       cut-off for "dist ≥". Hidden on hover, where the tag panel covers this
+       corner and the top badge shows the distance instead. -->
+  {#if viewStore.frameSort !== "added" && !hovered && !focusWithin}
+    <span
+      class="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 text-[10px] tabular-nums bg-black/65 backdrop-blur-sm rounded text-white z-20 pointer-events-none shadow-[0_1px_4px_rgba(0,0,0,0.4)]"
+      title="Match distance to this character's references, measured at extraction (lower = closer match)"
+    >{isUnscored(frame) ? "unscored" : frame.ccip_distance.toFixed(3)}</span>
+  {/if}
+
   <!-- Character badge (bottom-left, "All" view only). Always visible in
        multi-character projects so the user can scan owners across the grid
        without hovering each tile. Hidden in single-character projects and
