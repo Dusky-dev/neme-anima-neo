@@ -22,7 +22,16 @@ class FramesStore {
   // the top bar shows the "Unsorted" chip. Refreshed on every list fetch so it
   // stays in step with moves/deletes/uploads/crops that re-list the grid.
   unsortedTotal = $state<number>(0);
+  // Kept frames per character slug in the current source view, independent
+  // of the character filter and tag query. Drives the counts on the chips.
+  characterTotals = $state<Record<string, number>>({});
+  // Identifies the current view (project, source, search, character). A
+  // refresh of the same view keeps the grid on screen (no "Loading…" swap),
+  // so a bulk move or upload doesn't throw the user back to the top; the
+  // grid resets how many tiles it renders only when this changes.
+  viewKey = $state("");
   loading = $state(false);
+  #requestSeq = 0;
   selection = new SelectionModel();
   selectionVersion = $state(0); // bump to force reactivity for selection changes
   // One per-filename state map (was three separate Map/Set fields). Svelte 5's
@@ -60,7 +69,12 @@ class FramesStore {
     slug: string,
     opts: { source?: string; query?: string; characterSlug?: string } = {},
   ) {
-    this.loading = true;
+    const key = [slug, opts.source ?? "", opts.query ?? "", opts.characterSlug ?? ""].join("\u0000");
+    const sameView = key === this.viewKey;
+    // Only the newest request may write the store: a slow fetch for a view
+    // the user already left must not overwrite the current one.
+    const seq = ++this.#requestSeq;
+    if (!sameView) this.loading = true;
     // Crop cache-bust counters are per-project, not per-view — only clear them
     // when the project itself changes so a filter switch doesn't drop a bump.
     if (slug !== this.#lastSlug) {
@@ -69,15 +83,18 @@ class FramesStore {
     }
     try {
       const page = await api.listFrames(slug, opts);
+      if (seq !== this.#requestSeq) return;
       this.items = page.items;
       this.totalInView = page.total;
       this.unsortedTotal = page.unsorted_total ?? 0;
+      this.characterTotals = page.character_totals ?? {};
+      this.viewKey = key;
       // Drop the per-filename state map on refresh — a different filter or
       // project could reuse filenames coincidentally, and we never want a
       // stale bump or a stranded spinner to leak into a fresh view.
       this.states = new Map();
     } finally {
-      this.loading = false;
+      if (seq === this.#requestSeq) this.loading = false;
     }
   }
 
@@ -216,6 +233,19 @@ class FramesStore {
 
   removeLocal(filenames: string[]) {
     const set = new Set(filenames);
+    // Keep the chip counts in step with what was removed.
+    const totals = { ...this.characterTotals };
+    let unsorted = this.unsortedTotal;
+    let inView = this.totalInView;
+    for (const i of this.items) {
+      if (!set.has(i.filename)) continue;
+      inView--;
+      if (i.character_slug in totals) totals[i.character_slug] = Math.max(0, totals[i.character_slug] - 1);
+      else unsorted = Math.max(0, unsorted - 1);
+    }
+    this.characterTotals = totals;
+    this.unsortedTotal = unsorted;
+    this.totalInView = Math.max(0, inView);
     this.items = this.items.filter(i => !set.has(i.filename));
     this.selection.remove(set);
     this.selectionVersion++;

@@ -20,13 +20,20 @@
      *  character slug; for the Frames tab it's "all" / "unsorted" / a slug. */
     activeKey: string;
     onselect: (key: string) => void;
+    /** Kept-frame counts keyed like the chips (a character slug, or a
+     *  leading chip's key). When given, each chip shows its count so the
+     *  user can see which characters are short on frames. */
+    frameCounts?: Record<string, number>;
   };
   const {
     editable = false,
     leadingChips = [],
     activeKey,
     onselect,
+    frameCounts,
   }: Props = $props();
+
+  const fmt = (n: number) => n.toLocaleString();
 
   let creating = $state(false);
   let renaming = $state<string | null>(null);
@@ -112,7 +119,7 @@
         {activeKey === chip.key
           ? 'gradient-accent text-white shadow-[0_2px_8px_rgba(99,102,241,0.3)]'
           : 'bg-ink-900 border border-ink-700 text-slate-300 hover:bg-ink-800 hover:text-slate-100'}"
-    >{chip.label}</button>
+    >{chip.label}{#if frameCounts?.[chip.key] !== undefined}<span class="ml-1.5 opacity-70 tabular-nums">{fmt(frameCounts[chip.key])}</span>{/if}</button>
   {/each}
 
   {#each characters as c, i (c.slug)}
@@ -156,7 +163,14 @@
             aria-hidden="true"
           ></span>
           <span>{c.name}</span>
-          <span class="opacity-70 tabular-nums">({c.ref_count})</span>
+          {#if frameCounts?.[c.slug] !== undefined}
+            <span
+              class="opacity-70 tabular-nums"
+              title="{fmt(frameCounts[c.slug])} kept frame{frameCounts[c.slug] === 1 ? '' : 's'}, {c.ref_count} reference image{c.ref_count === 1 ? '' : 's'}"
+            >· {fmt(frameCounts[c.slug])} frame{frameCounts[c.slug] === 1 ? "" : "s"} · {c.ref_count} ref{c.ref_count === 1 ? "" : "s"}</span>
+          {:else}
+            <span class="opacity-70 tabular-nums">({c.ref_count})</span>
+          {/if}
         </button>
       {/if}
       {#if editable}

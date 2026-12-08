@@ -43,6 +43,9 @@ function pendingStages(kind: JobKind): PipelineStage[] {
 
 class JobsStore {
   byJobId = $state<Record<string, JobStages>>({});
+  /** Bumped on every job.done, so views that show results (the Sources
+   *  tab's frame counts) can refetch when a job finishes. */
+  doneCount = $state(0);
 
   /** Seed an entry the moment Run is clicked, before any server event arrives. */
   seedPending(args: {
@@ -68,6 +71,7 @@ class JobsStore {
       const p = event.payload as Omit<JobStages, "updated_at">;
       this.byJobId[p.job_id] = { ...p, updated_at: Date.now() };
     } else if (event.type === "job.done") {
+      this.doneCount++;
       // Mark any still-running stage as done so the UI snaps to a green
       // terminal state if the runner returned before the final progress
       // event was published.

@@ -115,7 +115,10 @@ async def list_frames(
     query: str | None = Query(None),
     character_slug: str | None = Query(None),
     offset: int = Query(0),
-    limit: int = Query(500),
+    # None returns every frame. The grid loads the whole list (it is only
+    # metadata) so the count, Select all and range-select cover every frame,
+    # and renders the tiles in steps as the user scrolls.
+    limit: int | None = Query(None, ge=1),
 ) -> dict:
     # Give images copied into kept/ by hand a record first, so this list
     # matches what training stages (it reads kept/ directly).
@@ -147,6 +150,10 @@ async def list_frames(
     # character filter and tag query so the top bar can decide whether to
     # surface the "Unsorted" chip at all.
     unsorted_total = 0
+    # Per-character count of on-disk kept frames in the current source view,
+    # with the same independence from the character filter and tag query as
+    # ``unsorted_total``: the chips show every character's count at once.
+    character_totals: dict[str, int] = {c.slug: 0 for c in project.characters}
     for rec in by_filename.values():
         on_disk = (
             kept_dir / f"{rec.filename}.png" if rec.kept else rejected_dir / f"{rec.filename}.png"
@@ -155,6 +162,8 @@ async def list_frames(
             continue
         if rec.character_slug not in known_slugs:
             unsorted_total += 1
+        elif rec.kept:
+            character_totals[rec.character_slug] += 1
         # Character-slug filter is applied here (after the on-disk check) so
         # the per-character total reflects what the user can actually see.
         # The "unsorted" sentinel matches any record whose slug isn't in the
@@ -193,7 +202,8 @@ async def list_frames(
         "count": len(items),
         "total": total_in_view,
         "unsorted_total": unsorted_total,
-        "items": items[offset: offset + limit],
+        "character_totals": character_totals,
+        "items": items[offset:] if limit is None else items[offset: offset + limit],
     }
 
 
@@ -710,11 +720,22 @@ def _record_to_dict(rec: FrameRecord, project: Project | None = None) -> dict:
 
 def _find_record(project: Project, filename: str) -> FrameRecord | None:
     """Walk the metadata log and return the most recent record for ``filename``."""
-    found: FrameRecord | None = None
-    log = MetadataLog(project.metadata_path)
-    for rec in log.iter_records():
-        if rec.filename == filename:
-            found = rec
+    return _latest_records(project, [filename]).get(filename)
+
+
+def _latest_records(
+    project: Project, filenames: list[str],
+) -> dict[str, FrameRecord]:
+    """Most recent record for each of ``filenames``, in one walk of the log.
+
+    Bulk actions use this instead of one ``_find_record`` per frame: with a
+    few thousand frames selected, a walk per frame took minutes.
+    """
+    wanted = set(filenames)
+    found: dict[str, FrameRecord] = {}
+    for rec in MetadataLog(project.metadata_path).iter_records():
+        if rec.filename in wanted:
+            found[rec.filename] = rec
     return found
 
 
@@ -1131,8 +1152,9 @@ async def bulk_move_to_character(
     moved = 0
     missing: list[str] = []
     skipped: list[dict] = []
+    latest = _latest_records(project, body.filenames)
     for fn in body.filenames:
-        rec = _find_record(project, fn)
+        rec = latest.get(fn)
         if rec is None:
             missing.append(fn)
             skipped.append({"filename": fn, "reason": "frame metadata not found"})
@@ -1218,8 +1240,9 @@ async def bulk_duplicate_for_character(
     duplicated: list[str] = []
     missing: list[str] = []
     skipped: list[dict] = []
+    latest = _latest_records(project, body.filenames)
     for fn in body.filenames:
-        rec = _find_record(project, fn)
+        rec = latest.get(fn)
         if rec is None:
             missing.append(fn)
             skipped.append({"filename": fn, "reason": "frame metadata not found"})

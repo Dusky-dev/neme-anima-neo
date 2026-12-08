@@ -165,7 +165,64 @@
     }
   }
 
+  // The store holds every frame in the view (it's only metadata), but the
+  // grid mounts only the rows near the screen: thousands of mounted tiles,
+  // each loading a full-size image, make the tab and Select all crawl. A
+  // wrapper with the full height keeps the scrollbar true to the whole
+  // list; the mounted rows sit at their real offset inside it. Tiles are a
+  // fixed 3:4 shape, so a row's height follows from the grid's width.
+  const GAP = 8; // gap-2
+  let gridWrap = $state<HTMLDivElement | undefined>();
+  let gridWidth = $state(0);
+  let viewTop = $state(0); // how far the top of the grid is above the viewport
+  let viewHeight = $state(typeof window === "undefined" ? 900 : window.innerHeight);
+
+  function measure() {
+    if (!gridWrap) return;
+    viewTop = -gridWrap.getBoundingClientRect().top;
+    viewHeight = window.innerHeight;
+  }
+
+  $effect(() => {
+    if (!gridWrap) return;
+    const el = gridWrap;
+    const ro = new ResizeObserver(() => {
+      gridWidth = el.clientWidth;
+      measure();
+    });
+    ro.observe(el);
+    let raf = 0;
+    const onScroll = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => { raf = 0; measure(); });
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    gridWidth = el.clientWidth;
+    measure();
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  });
+
   let cols = $derived(viewStore.density);
+  let rowHeight = $derived(
+    gridWidth > 0 ? ((gridWidth - GAP * (cols - 1)) / cols) * (4 / 3) + GAP : 320,
+  );
+  let rowCount = $derived(Math.ceil(framesStore.items.length / cols));
+  // Two screens of rows mounted above and below the visible ones, so fast
+  // scrolling rarely shows an empty row.
+  let startRow = $derived(
+    Math.max(0, Math.floor((viewTop - 2 * viewHeight) / rowHeight)),
+  );
+  let endRow = $derived(
+    Math.min(rowCount, Math.ceil((viewTop + 3 * viewHeight) / rowHeight)),
+  );
+  let startIndex = $derived(startRow * cols);
+  let visibleItems = $derived(framesStore.items.slice(startIndex, endRow * cols));
   let filenames = $derived(framesStore.items.map((i) => i.filename));
   // Snapshot the selection on every bump so each FrameThumb sees a stable
   // boolean and doesn't have to read `selectionVersion` itself.
@@ -193,33 +250,46 @@
     </div>
   {:else}
     <div
-      class="grid gap-2"
-      style="grid-template-columns: repeat({cols}, minmax(0, 1fr));"
+      bind:this={gridWrap}
+      class="relative"
+      style="height: {Math.max(0, rowCount * rowHeight - GAP)}px;"
     >
-      {#each framesStore.items as f, i (f.filename)}
-        <FrameThumb
-          frame={f}
-          selected={selectedSet.has(f.filename)}
-          onpreview={() => openPreview(i)}
-          onselect={(mods) => handleSelect(i, mods)}
-        />
-      {/each}
-
-      {#each pendingDrops as p (p.id)}
-        <div
-          class="relative aspect-[3/4] rounded-lg overflow-hidden bg-ink-900 border border-ink-700 flex flex-col items-center justify-center gap-2"
-          title="Uploading {p.name}…"
-        >
-          <span
-            class="block w-8 h-8 rounded-full border-2 border-ink-700 border-t-accent-500 animate-spin"
-            aria-hidden="true"
-          ></span>
-          <span class="text-[10px] text-slate-500 px-2 text-center truncate w-full">
-            {p.name}
-          </span>
-        </div>
-      {/each}
+      <div
+        class="grid gap-2 absolute inset-x-0"
+        style="top: {startRow * rowHeight}px; grid-template-columns: repeat({cols}, minmax(0, 1fr));"
+      >
+        {#each visibleItems as f, i (f.filename)}
+          <FrameThumb
+            frame={f}
+            selected={selectedSet.has(f.filename)}
+            onpreview={() => openPreview(startIndex + i)}
+            onselect={(mods) => handleSelect(startIndex + i, mods)}
+          />
+        {/each}
+      </div>
     </div>
+
+    {#if pendingDrops.length > 0}
+      <div
+        class="grid gap-2 mt-2"
+        style="grid-template-columns: repeat({cols}, minmax(0, 1fr));"
+      >
+        {#each pendingDrops as p (p.id)}
+          <div
+            class="relative aspect-[3/4] rounded-lg overflow-hidden bg-ink-900 border border-ink-700 flex flex-col items-center justify-center gap-2"
+            title="Uploading {p.name}…"
+          >
+            <span
+              class="block w-8 h-8 rounded-full border-2 border-ink-700 border-t-accent-500 animate-spin"
+              aria-hidden="true"
+            ></span>
+            <span class="text-[10px] text-slate-500 px-2 text-center truncate w-full">
+              {p.name}
+            </span>
+          </div>
+        {/each}
+      </div>
+    {/if}
   {/if}
 
   {#if dragActive}
