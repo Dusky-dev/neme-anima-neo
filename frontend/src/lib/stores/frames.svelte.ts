@@ -1,5 +1,8 @@
+import { untrack } from "svelte";
 import * as api from "$lib/api";
+import { sortFrames } from "$lib/frameSort";
 import { SelectionModel } from "$lib/selection";
+import { viewStore } from "$lib/stores/view.svelte";
 import type { FrameRecord, ServerEvent } from "$lib/types";
 
 /** Per-filename UI state the grid watches. `retagged`/`described` are
@@ -69,8 +72,14 @@ class FramesStore {
     slug: string,
     opts: { source?: string; query?: string; characterSlug?: string } = {},
   ) {
-    const key = [slug, opts.source ?? "", opts.query ?? "", opts.characterSlug ?? ""].join("\u0000");
-    const sameView = key === this.viewKey;
+    // The order comes from viewStore here, not from the caller, so every
+    // refresh (the grid's, a bulk move's, an upload's) keeps the same order.
+    const sort = viewStore.frameSort;
+    const key = [slug, opts.source ?? "", opts.query ?? "", opts.characterSlug ?? "", sort].join("\u0000");
+    // Untracked: the grid's listing effect calls refresh, and tracking
+    // viewKey there would re-run that effect (a second identical fetch)
+    // when this refresh sets it.
+    const sameView = key === untrack(() => this.viewKey);
     // Only the newest request may write the store: a slow fetch for a view
     // the user already left must not overwrite the current one.
     const seq = ++this.#requestSeq;
@@ -84,7 +93,7 @@ class FramesStore {
     try {
       const page = await api.listFrames(slug, opts);
       if (seq !== this.#requestSeq) return;
-      this.items = page.items;
+      this.items = sortFrames(page.items, sort);
       this.totalInView = page.total;
       this.unsortedTotal = page.unsorted_total ?? 0;
       this.characterTotals = page.character_totals ?? {};
@@ -214,6 +223,14 @@ class FramesStore {
 
   click(index: number, mods: { shift: boolean; ctrl: boolean }) {
     this.selection.click(this.items.map(i => i.filename), index, mods);
+    this.selectionVersion++;
+  }
+
+  /** Replace the selection with the given filenames (e.g. every frame in
+   *  the view at or above a match distance). */
+  selectOnly(filenames: Iterable<string>) {
+    this.selection.clear();
+    this.selection.selectAll([...filenames]);
     this.selectionVersion++;
   }
 

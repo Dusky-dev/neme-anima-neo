@@ -1,3 +1,5 @@
+import type { FrameSort } from "$lib/frameSort";
+
 export type Tab = "sources" | "frames" | "training" | "settings";
 
 /** Sentinel values the UI uses for the character filter chip row.
@@ -21,6 +23,8 @@ class ViewStore {
   // substrings; tokens prefixed with `~` negate. Bound to the search input
   // in the top bar (debounced) and read by FramesTab to refresh the list.
   tagQuery = $state<string>("");
+  // Frames-grid order (see frameSort.ts). In-memory only, like `density`.
+  frameSort = $state<FrameSort>("added");
 
   // Active character on the Sources tab — drives the project-level ref
   // grid AND the per-video ref strips. Defaults to the project's first
