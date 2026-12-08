@@ -18,7 +18,7 @@ from fastapi import FastAPI
 from neme_anima.server.events import Broadcaster, Event
 from neme_anima.server.queue import JobQueue
 from neme_anima.server.registry import ProjectRegistry
-from neme_anima.storage.project import Project
+from neme_anima.storage.project import Project, source_stem
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +80,7 @@ def _make_pipeline_runner(
             # Resolve the source_idx by stem so the UI can correlate to the row.
             stem = str(payload["video_stem"])
             source_idx = next(
-                (i for i, s in enumerate(project.sources) if Path(s.path).stem == stem),
+                (i for i, s in enumerate(project.sources) if source_stem(s.path) == stem),
                 None,
             )
 

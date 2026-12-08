@@ -27,13 +27,14 @@ Re-process, so changes to those don't invalidate the cache.
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, fields
+import zipfile
+from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
 from neme_anima.config import DetectConfig, SceneConfig, Thresholds, TrackConfig
-from neme_anima.storage.project import Project
+from neme_anima.storage.project import Project, source_stem
 
 # Bumped whenever the meta schema changes incompatibly. Old metas without
 # this field (or with a different number) read as "stale" so the user is
@@ -64,10 +65,14 @@ class ExtractionCacheMeta:
     track: dict
     segments: list[dict]
     stamped_at: str  # ISO-8601 UTC
+    # Page names of a manga source at scan time; ``[]`` for a video. Adding,
+    # removing or renaming a page makes the cache stale.
+    pages: list[str] = field(default_factory=list)
 
     @classmethod
     def from_thresholds(
         cls, t: Thresholds, *, segments: list[dict] | None = None,
+        pages: list[str] | None = None,
     ) -> ExtractionCacheMeta:
         # Store as plain dicts (not the normalized tuple form) so the on-disk
         # JSON shape matches the ``list[dict]`` field type and round-trips
@@ -85,10 +90,12 @@ class ExtractionCacheMeta:
                 for start, end in normalized
             ],
             stamped_at=datetime.now(UTC).isoformat(),
+            pages=list(pages or []),
         )
 
     def matches(
         self, t: Thresholds, *, segments: list[dict] | None = None,
+        pages: list[str] | None = None,
     ) -> bool:
         """True iff every scan-affecting threshold (and the segment list)
         matches what's in ``t`` / ``segments``.
@@ -102,6 +109,8 @@ class ExtractionCacheMeta:
         if self.version != _META_VERSION:
             return False
         if _normalize_segments(segments or []) != _normalize_segments(self.segments):
+            return False
+        if list(pages or []) != list(self.pages):
             return False
         return (
             _section_matches(self.scene, asdict(t.scene), SceneConfig)
@@ -169,7 +178,9 @@ def stamp_meta(project: Project, video_stem: str, thresholds: Thresholds) -> Pat
     cache_dir = project.cache_dir_for(video_stem)
     cache_dir.mkdir(parents=True, exist_ok=True)
     segments = _segments_for_stem(project, video_stem)
-    meta = ExtractionCacheMeta.from_thresholds(thresholds, segments=segments)
+    meta = ExtractionCacheMeta.from_thresholds(
+        thresholds, segments=segments, pages=_pages_for_stem(project, video_stem),
+    )
     target = _meta_path_for(project, video_stem)
     tmp = target.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(asdict(meta), indent=2), encoding="utf-8")
@@ -186,11 +197,27 @@ def _segments_for_stem(project: Project, video_stem: str) -> list[dict]:
     against an empty current-segment list will still match itself.
     """
     for s in project.sources:
-        if Path(s.path).stem == video_stem:
+        if source_stem(s.path) == video_stem:
             return [
                 {"start_seconds": seg.start_seconds, "end_seconds": seg.end_seconds}
                 for seg in s.segments
             ]
+    return []
+
+
+def _pages_for_stem(project: Project, video_stem: str) -> list[str]:
+    """Page names of the manga source keyed by ``video_stem`` (``[]`` for a
+    video, a missing source or an unreadable one)."""
+    from neme_anima.pages import is_page_source, list_pages
+
+    for s in project.sources:
+        if source_stem(s.path) == video_stem:
+            if not is_page_source(s.path):
+                return []
+            try:
+                return list_pages(s.path)
+            except (OSError, zipfile.BadZipFile):
+                return []
     return []
 
 
@@ -212,6 +239,7 @@ def _read_meta(project: Project, video_stem: str) -> ExtractionCacheMeta | None:
         track=dict(raw.get("track") or {}),
         segments=list(raw.get("segments") or []),
         stamped_at=str(raw.get("stamped_at") or ""),
+        pages=[str(n) for n in raw.get("pages") or []],
     )
 
 
@@ -242,7 +270,10 @@ def cache_state(
     if meta is None:
         return "stale"
     current_segments = _segments_for_stem(project, video_stem)
-    if meta.matches(current_thresholds, segments=current_segments):
+    if meta.matches(
+        current_thresholds, segments=current_segments,
+        pages=_pages_for_stem(project, video_stem),
+    ):
         return "current"
     return "stale"
 

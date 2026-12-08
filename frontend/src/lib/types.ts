@@ -41,6 +41,11 @@ export interface Source {
   duration_seconds: number | null;
   /** Average framerate from ffprobe, cached alongside ``duration_seconds``. */
   fps: number | null;
+  /** "pages" = a manga source (folder of page images or .cbz/.zip): no
+   *  timeline, so no segments, preview or frame capture. */
+  kind: "video" | "pages";
+  /** Number of pages for a manga source; ``null`` for a video. */
+  page_count: number | null;
 }
 
 export interface RefImage {

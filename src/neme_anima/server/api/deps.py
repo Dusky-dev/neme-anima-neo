@@ -55,6 +55,19 @@ def get_source(idx: int, project: Project = Depends(get_project)) -> Source:  # 
     return project.sources[idx]
 
 
+def get_video_source(source: Source = Depends(get_source)) -> Source:  # noqa: B008
+    """Like :func:`get_source`, but 400 for a manga source: routes that play,
+    probe, convert or cut a video have nothing to do on pages."""
+    from neme_anima.pages import is_page_source
+
+    if is_page_source(source.path):
+        raise HTTPException(
+            status_code=400,
+            detail="not available for a manga source (a folder or archive of pages)",
+        )
+    return source
+
+
 def require_character(project: Project, slug: str) -> Character:
     """Validate a body-supplied character slug (strict: '' is unknown too)."""
     c = project.character_by_slug(slug)

@@ -26,6 +26,7 @@ from neme_anima.storage.metadata import FrameRecord, MetadataLog
 from neme_anima.storage.project import (
     CROP_SUFFIX,
     Project,
+    source_stem,
 )
 
 
@@ -104,7 +105,7 @@ def copy_character_to_project(
     # 4) Resolve src.sources keyed by stem so we can cross-reference each
     #    related stem to a Source record.
     src_source_by_stem: dict[str, object] = {
-        Path(s.path).stem: s for s in src.sources
+        source_stem(s.path): s for s in src.sources
     }
 
     # 5) Import sources.

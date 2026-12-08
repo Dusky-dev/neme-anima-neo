@@ -7,7 +7,7 @@ from pathlib import Path
 import typer
 from rich.console import Console
 
-from neme_anima.storage.project import Project
+from neme_anima.storage.project import Project, source_stem
 
 app = typer.Typer(
     name="neme-anima",
@@ -89,6 +89,31 @@ def project_add_video(
     console.print(f"[green]+ source[/green] {Path(s.path).name}")
 
 
+@project_app.command("add-manga")
+def project_add_manga(
+    project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
+    pages: Path = typer.Argument(
+        ..., exists=True, help="A folder of page images, or a .cbz / .zip archive.",
+    ),
+) -> None:
+    """Append a manga volume or chapter (pages) to the project's sources."""
+    from neme_anima.pages import is_page_source
+
+    if not is_page_source(pages):
+        console.print(
+            f"[red]error:[/red] {pages} is neither a folder nor a .cbz/.zip; "
+            "use add-video for videos",
+        )
+        raise typer.Exit(code=1)
+    p = Project.load(project_dir)
+    try:
+        s = p.add_source(pages)
+    except ValueError as e:
+        console.print(f"[red]error:[/red] {e}")
+        raise typer.Exit(code=1) from e
+    console.print(f"[green]+ manga[/green] {Path(s.path).name}")
+
+
 @project_app.command("add-ref")
 def project_add_ref(
     project_dir: Path = typer.Argument(..., exists=True, file_okay=False),
@@ -132,7 +157,7 @@ def project_extract(
         _report_batch(state)
         return
     indices = (
-        [i for i, s in enumerate(p.sources) if Path(s.path).stem == video]
+        [i for i, s in enumerate(p.sources) if source_stem(s.path) == video]
         if video else list(range(len(p.sources)))
     )
     if not indices:

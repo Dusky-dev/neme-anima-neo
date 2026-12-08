@@ -24,13 +24,35 @@
     if (!slug) return;
     const current = projectsStore.active?.source_root ?? "";
     const folder = prompt(
-      "Paste an absolute folder path. All video files in it will be added (.mkv, .mp4, .webm, …).",
+      "Paste an absolute folder path. All video files (.mkv, .mp4, .webm, …) and comic archives (.cbz, .zip) in it will be added.",
       current,
     );
     if (!folder) return;
     importing = true;
     try {
       await api.importSourcesFolder(slug, folder.trim());
+      await projectsStore.load(slug);
+    } finally {
+      importing = false;
+    }
+  }
+
+  async function addManga() {
+    const slug = projectsStore.active?.slug;
+    if (!slug) return;
+    const path = prompt(
+      "Paste the absolute path of a manga volume or chapter: a folder of page images (.png, .jpg, .webp, …) or a .cbz / .zip archive.",
+      "",
+    );
+    if (!path) return;
+    importing = true;
+    try {
+      const res = await api.addSources(slug, [path.trim()]);
+      if (res.skipped.length > 0) {
+        toasts.error(
+          `Not added: ${res.skipped[0]} — it has no page images, is already in the project, or has the same name as another source.`,
+        );
+      }
       await projectsStore.load(slug);
     } finally {
       importing = false;
@@ -127,7 +149,7 @@
             {#if projectsStore.active?.source_root}
               Last: <span class="font-mono">{sourceRootShort}</span>
             {:else}
-              .mkv · .mp4 · .webm — files stay in place
+              .mkv · .mp4 · .webm · .cbz — files stay in place
             {/if}
           </p>
         </div>
@@ -141,6 +163,13 @@
           class="px-3 py-1.5 text-xs rounded bg-ink-800 hover:bg-ink-700 text-slate-300 border border-ink-700 disabled:opacity-50 flex-shrink-0"
         >Reimport</button>
       {/if}
+      <button
+        type="button"
+        onclick={addManga}
+        disabled={importing || !projectsStore.active}
+        title="Add a manga volume or chapter: a folder of page images or a .cbz / .zip archive"
+        class="px-3 py-1.5 text-xs rounded bg-ink-800 hover:bg-ink-700 text-slate-300 border border-ink-700 disabled:opacity-50 flex-shrink-0"
+      >+ Manga</button>
     </div>
 
     <!-- Images: drop or click to pick; bytes are uploaded into the project -->
@@ -213,9 +242,9 @@
       </div>
     {/if}
 
-    <p class="text-[10px] uppercase text-slate-500 tracking-wide mb-2">videos in this project</p>
+    <p class="text-[10px] uppercase text-slate-500 tracking-wide mb-2">videos and manga in this project</p>
     {#if projectsStore.active.sources.length === 0}
-      <p class="text-slate-500 text-sm py-8 text-center">No videos yet. Pick a folder above.</p>
+      <p class="text-slate-500 text-sm py-8 text-center">No videos or manga yet. Pick a folder above, or add a manga volume with + Manga.</p>
     {:else}
       <BatchPanel />
       <CrossDedupPanel />
