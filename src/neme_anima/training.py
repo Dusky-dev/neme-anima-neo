@@ -900,11 +900,14 @@ def dataset_preview(
     ``character_slug`` limits it to the frames that character owns, as a
     one-character run would stage them.
     """
+    from neme_anima.storage.adopt import adopt_untracked_kept
+
+    adopt_untracked_kept(project)  # same view as the Frames tab
     cfg = project.training
     kept = project.kept_dir
     if not kept.is_dir():
         return {
-            "total_images": 0, "with_tags": 0, "with_descriptions": 0,
+            "total_images": 0, "unsorted_images": 0, "with_tags": 0, "with_descriptions": 0,
             "samples": [], "kept_dir": str(kept),
         }
     # `_crop` derivatives are internal training-target replacements, not
@@ -919,8 +922,17 @@ def dataset_preview(
     # Resolve each sampled frame to its owning character's trigger. Built
     # once per call (O(metadata_rows + characters)).
     owner_map = _build_owner_map(project)
+    unsorted_images = 0
     if character_slug is not None:
         images = [p for p in images if owner_map.get(p.stem) == character_slug]
+    elif len(project.characters) > 1:
+        # A multi-character run trains one directory per character; frames
+        # owned by no current character are staged but never trained, so
+        # they don't count — they're reported apart for the UI to flag.
+        known = {c.slug for c in project.characters}
+        trained = [p for p in images if owner_map.get(p.stem) in known]
+        unsorted_images = len(images) - len(trained)
+        images = trained
     total = len(images)
     with_tags = 0
     with_nl = 0
@@ -958,6 +970,7 @@ def dataset_preview(
             })
     return {
         "total_images": total,
+        "unsorted_images": unsorted_images,
         "with_tags": with_tags,
         "with_descriptions": with_nl,
         "samples": samples,

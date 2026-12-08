@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 from neme_anima.server.api import deps
+from neme_anima.storage.adopt import CUSTOM_VIDEO_STEM, adopt_untracked_kept
 from neme_anima.storage.metadata import FrameRecord, MetadataLog
 from neme_anima.storage.project import CROP_SUFFIX, Project
 from neme_anima.storage.sidecar import read_sidecar, update_sidecar
@@ -28,7 +29,6 @@ router = APIRouter(prefix="/api/projects", tags=["frames"])
 
 # All drag-and-drop uploaded frames live under this synthetic video stem so
 # they can be filtered/grouped just like extracted frames.
-CUSTOM_VIDEO_STEM = "custom_uploads"
 
 # Largest longest-side we keep on disk for uploaded images. The trainer
 # handles bucketing/resizing itself, so cropping is wasteful, but a hard
@@ -117,6 +117,9 @@ async def list_frames(
     offset: int = Query(0),
     limit: int = Query(500),
 ) -> dict:
+    # Give images copied into kept/ by hand a record first, so this list
+    # matches what training stages (it reads kept/ directly).
+    await asyncio.to_thread(adopt_untracked_kept, project)
     log = MetadataLog(project.metadata_path)
     known_slugs = {c.slug for c in project.characters}
 

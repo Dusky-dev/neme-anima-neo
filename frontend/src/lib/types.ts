@@ -346,7 +346,11 @@ export interface TrainingDatasetSample {
 }
 
 export interface TrainingDatasetPreview {
+  /** Images the run will train on. */
   total_images: number;
+  /** Multi-character, all-characters runs only: frames owned by no current
+   *  character. They're staged but not trained; the summary flags them. */
+  unsorted_images?: number;
   with_tags: number;
   with_descriptions: number;
   samples: TrainingDatasetSample[];

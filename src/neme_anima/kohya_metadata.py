@@ -212,10 +212,15 @@ def _collect_kept(
     elif len(project.characters) <= 1:
         groups = {"kept": images}
     else:
+        # One trained directory per character: frames owned by no current
+        # character are staged apart but never trained, so leave them out.
         owners = training_lib.frame_owner_map(project)
+        known = {c.slug for c in project.characters}
         groups = {}
         for img in images:
-            groups.setdefault(owners.get(img.stem, "unsorted"), []).append(img)
+            slug = owners.get(img.stem)
+            if slug in known:
+                groups.setdefault(slug, []).append(img)
     repeats_by_name = {p.name: r for p, r in _dataset_dirs(run_dir)}
     out: dict[str, dict[str, Any]] = {}
     used: set[str] = set()
