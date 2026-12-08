@@ -3,6 +3,8 @@ and the Frames tab agrees with what training would use."""
 
 from __future__ import annotations
 
+import os
+import time
 from pathlib import Path
 
 import pytest
@@ -29,6 +31,10 @@ def _drop_files(p: Project) -> None:
         sharpness=0, visibility=0, aspect=1, score=0, video_stem="ep01",
         character_slug=p.characters[0].slug,
     ))
+    # Copied in a while ago: adoption waits out files still being written.
+    old = time.time() - 3600
+    for f in p.kept_dir.iterdir():
+        os.utime(f, (old, old))
 
 
 @pytest.fixture

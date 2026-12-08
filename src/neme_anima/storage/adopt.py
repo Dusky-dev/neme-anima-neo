@@ -16,13 +16,20 @@ gets, so every view agrees again.
   dedup and delete paths are PNG-only); the original is removed only once
   the PNG is written. A JPEG next to a PNG of the same name is left alone.
 - Captions (``.txt``) are never read or written.
-- A file that can't be decoded yet (still being copied) is skipped and
-  picked up on a later call. Calling it again adopts nothing new.
+- A file modified in the last :data:`SETTLE_SECONDS`, or one that can't be
+  decoded yet, is skipped and picked up on a later call. Extract and
+  uploads write the image just before its record: adopting in that gap
+  would append an Unsorted record after the real one, and the log is
+  last-write-wins. Calling it again adopts nothing new.
+- Calls are serialised (Frames tab and dataset preview both call it, from
+  worker threads), so two at once can't adopt a file twice.
 """
 
 from __future__ import annotations
 
 import os
+import threading
+import time
 from pathlib import Path
 
 from neme_anima.storage.metadata import FrameRecord, MetadataLog
@@ -32,6 +39,8 @@ from neme_anima.storage.project import CROP_SUFFIX, Project
 UNSORTED_SLUG = "__unsorted__"
 CUSTOM_VIDEO_STEM = "custom_uploads"
 _CONVERTIBLE = (".jpg", ".jpeg", ".webp")
+SETTLE_SECONDS = 3.0
+_LOCK = threading.Lock()
 
 
 def _to_png(src: Path, dest: Path) -> tuple[int, int] | None:
@@ -64,6 +73,18 @@ def _png_size(path: Path) -> tuple[int, int] | None:
 
 def adopt_untracked_kept(project: Project) -> list[str]:
     """Record every untracked image in ``kept/``; return the adopted stems."""
+    with _LOCK:
+        return _adopt(project)
+
+
+def _settled(f: Path, now: float) -> bool:
+    try:
+        return now - f.stat().st_mtime >= SETTLE_SECONDS
+    except OSError:
+        return False
+
+
+def _adopt(project: Project) -> list[str]:
     kept = project.kept_dir
     if not kept.is_dir():
         return []
@@ -76,9 +97,12 @@ def adopt_untracked_kept(project: Project) -> list[str]:
     pngs = {f.stem for f in files if f.suffix == ".png"}
     owner = project.characters[0].slug if len(project.characters) == 1 else UNSORTED_SLUG
     adopted: list[str] = []
+    now = time.time()
     for f in files:
         stem, suffix = f.stem, f.suffix.lower()
         if stem.endswith(CROP_SUFFIX) or last_kept.get(stem) is True:
+            continue
+        if not _settled(f, now):
             continue
         if suffix == ".png":
             size = _png_size(f)
