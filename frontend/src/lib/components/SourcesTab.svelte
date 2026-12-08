@@ -1,5 +1,6 @@
 <script lang="ts">
   import * as api from "$lib/api";
+  import { jobsStore } from "$lib/stores/jobs.svelte";
   import { projectsStore } from "$lib/stores/projects.svelte";
   import { toasts } from "$lib/stores/toasts.svelte";
   import { viewStore } from "$lib/stores/view.svelte";
@@ -25,6 +26,7 @@
   $effect(() => {
     const slug = projectsStore.active?.slug;
     projectsStore.active?.characters.length; // dep: refetch on add/delete
+    jobsStore.doneCount; // dep: refetch when an extract (or any job) finishes
     if (!slug) return;
     let stale = false;
     api.listFrames(slug, { limit: 1 })
