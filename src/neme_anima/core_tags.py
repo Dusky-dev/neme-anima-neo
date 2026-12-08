@@ -39,7 +39,7 @@ DEFAULT_BLACKLIST: tuple[str, ...] = (
     # how many people / who the shot is about
     "solo", "1girl", "1boy", "1other",
     "2girls", "3girls", "4girls", "5girls", "6+girls", "multiple_girls",
-    "2boys", "3boys", "4boys", "6+boys", "multiple_boys",
+    "2boys", "3boys", "4boys", "5boys", "6+boys", "multiple_boys",
     "solo_focus", "male_focus", "multiple_views",
     # pose / gaze / expression
     "looking_at_viewer", "facing_viewer", "looking_back",
@@ -52,11 +52,13 @@ DEFAULT_BLACKLIST: tuple[str, ...] = (
     # setting and background
     "indoors", "outdoors", "day", "night",
     "simple_background", "white_background", "grey_background",
-    "black_background", "gradient_background", "blurry_background",
+    "black_background", "blue_background", "pink_background",
+    "gradient_background", "blurry_background",
     "transparent_background", "two-tone_background",
     # manga / comic page furniture
     "comic", "4koma", "2koma", "silent_comic",
     "monochrome", "greyscale", "spot_color", "halftone", "limited_palette",
+    "sketch", "lineart",
     "speech_bubble", "thought_bubble", "text_focus",
     "english_text", "chinese_text", "korean_text", "sound_effects",
     "spoken_ellipsis", "spoken_question_mark", "spoken_exclamation_mark",
