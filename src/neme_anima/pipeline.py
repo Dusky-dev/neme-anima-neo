@@ -746,7 +746,15 @@ def _refs_by_character(project: Project, source_idx: int) -> dict[str, list[Path
     out: dict[str, list[Path]] = {}
     for c in project.characters:
         eff = project.effective_refs_for(source_idx, character_slug=c.slug)
-        out[c.slug] = [Path(p) for p in eff]
+        paths = []
+        for p in map(Path, eff):
+            # A ref deleted outside the UI is still listed in project.json;
+            # skip it rather than crash the run on opening it.
+            if p.is_file():
+                paths.append(p)
+            else:
+                console.print(f"[yellow]ref missing, skipped:[/yellow] {p}")
+        out[c.slug] = paths
     return out
 
 
