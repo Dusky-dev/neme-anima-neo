@@ -8,7 +8,7 @@ describe("SelectionModel", () => {
     const sel = new SelectionModel();
     sel.click(items, 2, { shift: false, ctrl: false });
     expect(sel.selected()).toEqual(new Set(["c"]));
-    expect(sel.anchor()).toBe(2);
+    expect(sel.anchor()).toBe("c");
   });
 
   it("shift-click extends from anchor to target", () => {
@@ -16,7 +16,7 @@ describe("SelectionModel", () => {
     sel.click(items, 1, { shift: false, ctrl: false }); // anchor at b
     sel.click(items, 4, { shift: true, ctrl: false });
     expect(sel.selected()).toEqual(new Set(["b", "c", "d", "e"]));
-    expect(sel.anchor()).toBe(1); // anchor unchanged on shift-click
+    expect(sel.anchor()).toBe("b"); // anchor unchanged on shift-click
   });
 
   it("ctrl-click toggles a single item without changing others", () => {
@@ -40,7 +40,7 @@ describe("SelectionModel", () => {
     sel.clear();
     expect(sel.selected()).toEqual(new Set());
     // Anchor preserved so a later shift-click works.
-    expect(sel.anchor()).toBe(2);
+    expect(sel.anchor()).toBe("c");
   });
 
   it("count reflects size", () => {

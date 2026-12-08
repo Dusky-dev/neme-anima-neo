@@ -1,3 +1,4 @@
+import { untrack } from "svelte";
 import * as api from "$lib/api";
 import { sortFrames } from "$lib/frameSort";
 import { SelectionModel } from "$lib/selection";
@@ -75,7 +76,10 @@ class FramesStore {
     // refresh (the grid's, a bulk move's, an upload's) keeps the same order.
     const sort = viewStore.frameSort;
     const key = [slug, opts.source ?? "", opts.query ?? "", opts.characterSlug ?? "", sort].join("\u0000");
-    const sameView = key === this.viewKey;
+    // Untracked: the grid's listing effect calls refresh, and tracking
+    // viewKey there would re-run that effect (a second identical fetch)
+    // when this refresh sets it.
+    const sameView = key === untrack(() => this.viewKey);
     // Only the newest request may write the store: a slow fetch for a view
     // the user already left must not overwrite the current one.
     const seq = ++this.#requestSeq;
