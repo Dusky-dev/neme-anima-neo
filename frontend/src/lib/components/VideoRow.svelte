@@ -9,6 +9,7 @@
   import ConfirmWipeModal from "./ConfirmWipeModal.svelte";
   import PipelineRunner from "./PipelineRunner.svelte";
   import RefStrip from "./RefStrip.svelte";
+  import { usableRefCount } from "$lib/refCount";
   import SegmentEditorModal from "./SegmentEditorModal.svelte";
   import { isPageSource, pagesLabel } from "$lib/sourceKind";
 
@@ -45,7 +46,7 @@
     let total = 0;
     for (const c of projectsStore.active?.characters ?? []) {
       const excluded = source.excluded_refs[c.slug] ?? [];
-      total += c.refs.length - excluded.length;
+      total += usableRefCount(c.refs, excluded);
     }
     return total;
   });
@@ -311,7 +312,7 @@
       {@const fullIdx = projectsStore.active?.characters.findIndex((x) => x.slug === c.slug) ?? 0}
       {@const color = colorForIndex(fullIdx)}
       {@const excluded = source.excluded_refs[c.slug] ?? []}
-      {@const activeCount = c.refs.length - excluded.length}
+      {@const activeCount = usableRefCount(c.refs, excluded)}
       <div class="flex items-center gap-2 min-w-0 flex-wrap">
         <span class="inline-flex items-center gap-1.5 text-[11px] text-slate-400 min-w-[5.5rem]">
           <span
@@ -327,6 +328,7 @@
           sourceIdx={sourceIdx}
           characterSlug={c.slug}
           refPaths={c.refs.map((r) => r.path)}
+          missingPaths={c.refs.filter((r) => r.missing).map((r) => r.path)}
           excluded={excluded}
           activeRingRgba={color.ring}
         />

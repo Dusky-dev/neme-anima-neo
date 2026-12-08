@@ -109,14 +109,14 @@ def _project_view(project: Project) -> dict:
         # Backwards-compat top-level alias for the default character's refs.
         # The mono-character UI reads this; new character-aware clients should
         # prefer ``characters[*].refs``.
-        "refs": [asdict(r) for r in project.refs],
+        "refs": [_ref_view(r) for r in project.refs],
         # Full multi-character listing — exposed so future UI can switch to
         # rendering per-character ref strips without a separate endpoint.
         "characters": [
             {
                 "slug": c.slug, "name": c.name,
                 "trigger_token": c.trigger_token,
-                "refs": [asdict(r) for r in c.refs],
+                "refs": [_ref_view(r) for r in c.refs],
                 "ref_count": len(c.refs),
                 "core_tags": list(c.core_tags),
                 "core_tags_freq_threshold": c.core_tags_freq_threshold,
@@ -154,6 +154,12 @@ def _stems_with_kept_frames(project: Project) -> set[str]:
     except OSError:
         return set()
     return stems
+
+
+def _ref_view(r) -> dict:
+    # ``missing``: the file was deleted or moved outside the app. Extract
+    # skips it; the UI shows a placeholder and doesn't count it.
+    return {**asdict(r), "missing": not Path(r.path).is_file()}
 
 
 def _count_rejected(project: Project) -> int:

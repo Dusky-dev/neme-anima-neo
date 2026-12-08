@@ -126,3 +126,15 @@ async def test_remove_ref_strips_from_excluded(client, project: Project, tmp_pat
     assert reloaded.sources[0].excluded_refs == {"default": [b_in_proj]}
     assert not Path(a_in_proj).exists()
     assert Path(b_in_proj).exists()
+
+
+async def test_project_view_flags_ref_files_deleted_outside_the_app(
+    client, project: Project, tmp_path: Path,
+):
+    project.add_ref(_png(tmp_path / "a.png"))
+    project.add_ref(_png(tmp_path / "b.png"))
+    Path(project.refs[0].path).unlink()
+    body = (await client.get(f"/api/projects/{project.slug}")).json()
+    flags = [r["missing"] for r in body["characters"][0]["refs"]]
+    assert flags == [True, False]
+    assert [r["missing"] for r in body["refs"]] == [True, False]

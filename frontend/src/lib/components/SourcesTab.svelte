@@ -221,6 +221,12 @@
         <div class="flex gap-1.5 flex-1 flex-wrap">
           {#each activeRefs as r (r.path)}
             <div class="relative group w-9 h-9">
+              {#if r.missing}
+              <div
+                title="File missing (deleted or moved outside the app), skipped by Extract: {r.path}. Remove it, or put the file back."
+                class="w-9 h-9 rounded border border-dashed border-red-500/60 bg-ink-800 text-red-400 text-[9px] leading-tight flex items-center justify-center text-center"
+              >missing</div>
+              {:else}
               <img
                 src={api.refImageUrl(projectsStore.active.slug, r.path)}
                 alt={r.path.split('/').pop() ?? ''}
@@ -228,6 +234,7 @@
                 loading="lazy"
                 class="w-9 h-9 rounded object-cover bg-ink-800 border border-ink-700"
               />
+              {/if}
               <button
                 type="button"
                 onclick={() => removeRef(r.path)}

@@ -51,6 +51,8 @@ export interface Source {
 export interface RefImage {
   path: string;
   added_at: string;
+  /** The file was deleted or moved outside the app. Extract skips it. */
+  missing?: boolean;
 }
 
 export interface CharacterView {
