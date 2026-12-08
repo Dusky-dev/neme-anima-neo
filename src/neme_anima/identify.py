@@ -55,6 +55,38 @@ def _crop_rgb(frame_rgb: np.ndarray, det: Detection) -> np.ndarray:
     return frame_rgb[y1:y2, x1:x2]
 
 
+def embed_tracklet_samples(
+    tracklet: Tracklet, video: Video, max_samples: int,
+) -> tuple[tuple[int, ...], list[np.ndarray | None]]:
+    """Pick up to ``max_samples`` evenly spaced frames of the tracklet, crop
+    and CCIP-embed them in one batch. Returns the sampled frame indices and
+    one feature per sample (``None`` where the crop is too small to embed)."""
+    from imgutils.metrics import ccip_batch_extract_features
+
+    n_samples = min(max_samples, tracklet.num_frames)
+    if n_samples <= 0:
+        return (), []
+    positions = np.linspace(0, tracklet.num_frames - 1, n_samples).astype(int)
+    sampled_items = [tracklet.items[i] for i in positions]
+    sampled_frame_idxs = tuple(it.frame_idx for it in sampled_items)
+
+    frames = video.get_batch(list(sampled_frame_idxs))
+    crops_pil: list[Image.Image | None] = []
+    for it, frame in zip(sampled_items, frames, strict=True):
+        crop = _crop_rgb(frame, it.detection)
+        if crop.size == 0 or min(crop.shape[:2]) < 8:
+            crops_pil.append(None)
+        else:
+            crops_pil.append(Image.fromarray(crop))
+
+    valid = [c for c in crops_pil if c is not None]
+    # One batched ONNX forward pass for all samples at once.
+    feats_iter = iter(ccip_batch_extract_features(valid) if valid else [])
+    return sampled_frame_idxs, [
+        None if c is None else next(feats_iter) for c in crops_pil
+    ]
+
+
 class Identifier:
     """Holds reference embeddings and scores tracklets against them."""
 
@@ -99,60 +131,33 @@ class Identifier:
 
     def score_tracklet(self, tracklet: Tracklet, video: Video) -> TrackletScore:
         """Sample evenly across the tracklet, embed each, return median distance."""
-        from imgutils.metrics import ccip_batch_extract_features, ccip_difference
+        idxs, feats = embed_tracklet_samples(
+            tracklet, video, self.cfg.sample_frames_per_tracklet,
+        )
+        return self.score_samples(tracklet, idxs, feats)
 
-        n_samples = min(self.cfg.sample_frames_per_tracklet, tracklet.num_frames)
-        if n_samples <= 0:
-            return TrackletScore(
-                scene_idx=tracklet.scene_idx,
-                tracklet_id=tracklet.tracklet_id,
-                median_distance=float("inf"),
-                per_sample_distances=(),
-                sampled_frame_idxs=(),
-                verdict=Verdict.REJECT,
-            )
+    def score_samples(
+        self,
+        tracklet: Tracklet,
+        sampled_frame_idxs: tuple[int, ...],
+        feats: list[np.ndarray | None],
+    ) -> TrackletScore:
+        """Score already-embedded samples (``None`` = crop too small)."""
+        from imgutils.metrics import ccip_difference
 
-        # Indices into tracklet.items, evenly spaced.
-        positions = np.linspace(0, tracklet.num_frames - 1, n_samples).astype(int)
-        sampled_items = [tracklet.items[i] for i in positions]
-        sampled_frame_idxs = tuple(it.frame_idx for it in sampled_items)
-
-        # Batch-fetch frames via decord, then crop each.
-        frames = video.get_batch(list(sampled_frame_idxs))
-        crops_pil = []
-        for it, frame in zip(sampled_items, frames):
-            crop = _crop_rgb(frame, it.detection)
-            if crop.size == 0 or min(crop.shape[:2]) < 8:
-                crops_pil.append(None)
-            else:
-                crops_pil.append(Image.fromarray(crop))
-
-        valid = [c for c in crops_pil if c is not None]
-        per_sample: list[float] = []
-        if valid:
-            # One batched ONNX forward pass for all samples at once.
-            feats = ccip_batch_extract_features(valid)
-            valid_iter = iter(feats)
-            for c in crops_pil:
-                if c is None:
-                    per_sample.append(float("inf"))
-                    continue
-                feat = next(valid_iter)
-                per_sample.append(
-                    float(min(ccip_difference(feat, r) for r in self._ref_features))
-                )
-        else:
-            per_sample = [float("inf")] * len(crops_pil)
-
+        per_sample = [
+            float("inf") if f is None
+            else float(min(ccip_difference(f, r) for r in self._ref_features))
+            for f in feats
+        ]
         median = float(np.median(per_sample)) if per_sample else float("inf")
-        verdict = self._classify(median)
         return TrackletScore(
             scene_idx=tracklet.scene_idx,
             tracklet_id=tracklet.tracklet_id,
             median_distance=median,
             per_sample_distances=tuple(per_sample),
-            sampled_frame_idxs=sampled_frame_idxs,
-            verdict=verdict,
+            sampled_frame_idxs=tuple(sampled_frame_idxs),
+            verdict=self._classify(median),
         )
 
     def _classify(self, distance: float) -> Verdict:
@@ -232,8 +237,13 @@ class MultiCharacterRouter:
                 character_slug=None, score=empty_score, per_character={},
             )
 
+        # Decode and embed the samples once; every character scores the
+        # same features against its own references.
+        idxs, feats = embed_tracklet_samples(
+            tracklet, video, self.cfg.sample_frames_per_tracklet,
+        )
         scores: dict[str, TrackletScore] = {
-            slug: ident.score_tracklet(tracklet, video)
+            slug: ident.score_samples(tracklet, idxs, feats)
             for slug, ident in self._identifiers.items()
         }
         winner_slug = min(scores, key=lambda s: scores[s].median_distance)
