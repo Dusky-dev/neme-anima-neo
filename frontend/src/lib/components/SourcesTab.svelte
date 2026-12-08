@@ -47,11 +47,10 @@
     if (!path) return;
     importing = true;
     try {
-      const res = await api.addSources(slug, [path.trim()]);
+      const res = await api.addSources(slug, [path.trim()], true);
       if (res.skipped.length > 0) {
-        toasts.error(
-          `Not added: ${res.skipped[0]} — it has no page images, is already in the project, or has the same name as another source.`,
-        );
+        const skipped = res.skipped[0];
+        toasts.error(`Not added: ${skipped} — ${res.reasons?.[skipped] ?? "not a manga source"}`);
       }
       await projectsStore.load(slug);
     } finally {

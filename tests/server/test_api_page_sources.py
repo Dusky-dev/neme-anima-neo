@@ -99,3 +99,37 @@ async def test_video_only_routes_refuse_page_sources(
     resp = await getattr(client, method)(url, **kwargs)
     assert resp.status_code == 400
     assert "manga" in resp.json()["detail"]
+
+
+async def test_add_manga_refuses_non_page_sources_with_reasons(
+    client, project: Project, pages: Path, tmp_path: Path,
+):
+    cbr = tmp_path / "Vol.03.cbr"
+    cbr.write_bytes(b"Rar!")
+    vid = tmp_path / "ep01.mkv"
+    vid.write_bytes(b"")
+    missing = tmp_path / "Vol.09"
+    resp = await client.post(
+        f"/api/projects/{project.slug}/sources",
+        json={"paths": [str(cbr), str(vid), str(missing), str(pages)], "manga": True},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["added"] == [str(pages.resolve())]
+    reasons = body["reasons"]
+    assert "extract" in reasons[str(cbr.resolve())]
+    assert "not a folder" in reasons[str(vid.resolve())]
+    assert "not found" in reasons[str(missing.resolve())]
+    assert len(Project.load(project.root).sources) == 1
+
+
+async def test_unsupported_comic_format_is_never_added_as_a_video(
+    client, project: Project, tmp_path: Path,
+):
+    pdf = tmp_path / "Vol.04.pdf"
+    pdf.write_bytes(b"%PDF")
+    resp = await client.post(
+        f"/api/projects/{project.slug}/sources", json={"paths": [str(pdf)]},
+    )
+    assert resp.json()["added"] == []
+    assert "extract" in resp.json()["reasons"][str(pdf.resolve())]

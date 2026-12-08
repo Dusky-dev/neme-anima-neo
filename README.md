@@ -67,8 +67,8 @@ A manga source is a folder of page images (`.png`, `.jpg`, `.webp`, …; chapter
 
 What to expect, from a test on six painted comic pages converted to greyscale (Pepper&Carrot, CC-BY), with references cropped from the colour version:
 
-- **Detection** works on whole pages at their own size. The person detector found 14 figures on the six greyscale pages and 16 on the colour originals.
-- **Identification is less precise than on colour images.** With no hair or eye colour, CCIP tells look-alike characters apart less well. Distances from greyscale crops to the colour refs were 0.08–0.19 for the target character, but a second character scored 0.11–0.19, inside the default 0.20 limit, so three of her crops were kept. On the colour originals she scored 0.19–0.24, so one would have been kept there too. Giving her her own character entry moved one of the two crops that weren't her reference image over to her. To keep a dataset clean:
+- **Detection** works on whole pages at their own size. The person detector found 15 figures on the six greyscale pages and 16 on the colour originals.
+- **Identification is less precise than on colour images.** With no hair or eye colour, CCIP tells look-alike characters apart less well. Scored against the colour refs, a look-alike second character came out at 0.13–0.18 on the greyscale pages (0.19–0.24 on the colour originals), against 0.08–0.19 for the target character. That is inside the default 0.20 limit, so all three of her crops were kept from the greyscale pages, against one from the colour ones. Giving her her own character entry moved one of the two crops that weren't her reference image over to her. To keep a dataset clean:
   - add a character, with references, for every recurring character, not just the one you want;
   - crop references from the manga itself, so they're greyscale like the pages;
   - lower **Identification → body_max_distance_loose** in Settings if look-alikes still get through;

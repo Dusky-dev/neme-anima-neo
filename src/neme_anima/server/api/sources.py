@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from neme_anima.pages import is_page_source
+from neme_anima.pages import UNSUPPORTED_COMIC_EXTENSIONS, is_page_source
 from neme_anima.server import video_ops
 from neme_anima.server.api import deps
 from neme_anima.server.paths import normalize_input_path
@@ -23,6 +23,9 @@ router = APIRouter(prefix="/api/projects", tags=["sources"])
 
 class AddSourcesBody(BaseModel):
     paths: list[str]
+    # True from the "+ Manga" button: only a folder of pages or a .cbz/.zip
+    # is accepted, so a stray video or unreadable archive isn't added.
+    manga: bool = False
 
 
 class ImportFolderBody(BaseModel):
@@ -66,18 +69,37 @@ async def add_sources(
 ) -> dict:
     added: list[str] = []
     skipped: list[str] = []
+    # Why each skipped path was skipped, keyed like ``skipped``.
+    reasons: dict[str, str] = {}
+
+    def skip(path: str, reason: str) -> None:
+        skipped.append(path)
+        reasons[path] = reason
+
     for p in body.paths:
         try:
             normalized = normalize_input_path(p)
-        except ValueError:
-            skipped.append(p)
+        except ValueError as e:
+            skip(p, str(e))
             continue
+        resolved = str(normalized.resolve())
+        if body.manga:
+            if not normalized.exists():
+                skip(resolved, "not found")
+                continue
+            if normalized.suffix.lower() in UNSUPPORTED_COMIC_EXTENSIONS:
+                skip(resolved, f"{normalized.suffix} isn't supported: extract it to a "
+                     "folder of images (or repack it as .cbz) first")
+                continue
+            if not is_page_source(normalized):
+                skip(resolved, "not a folder of page images or a .cbz / .zip archive")
+                continue
         try:
             s = project.add_source(normalized)
             added.append(s.path)
-        except ValueError:
-            skipped.append(str(normalized.resolve()))
-    return {"added": added, "skipped": skipped}
+        except ValueError as e:
+            skip(resolved, str(e))
+    return {"added": added, "skipped": skipped, "reasons": reasons}
 
 
 @router.post("/{slug}/sources/import-folder")

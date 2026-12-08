@@ -82,10 +82,12 @@ export const getLocations = () =>
 
 // ---- sources ----
 
-export const addSources = (slug: string, paths: string[]) =>
-  request<{ added: string[]; skipped: string[] }>(
+/** ``manga`` = only accept folders of pages or .cbz/.zip archives.
+ *  ``reasons`` says why each skipped path was skipped. */
+export const addSources = (slug: string, paths: string[], manga = false) =>
+  request<{ added: string[]; skipped: string[]; reasons?: Record<string, string> }>(
     `/api/projects/${encodeURIComponent(slug)}/sources`,
-    { method: "POST", body: JSON.stringify({ paths }) },
+    { method: "POST", body: JSON.stringify(manga ? { paths, manga } : { paths }) },
   );
 
 export const importSourcesFolder = (slug: string, folder: string) =>

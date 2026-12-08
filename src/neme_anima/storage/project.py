@@ -637,11 +637,20 @@ class Project:
     def add_source(self, video_path: Path) -> Source:
         """Add a video, or a manga source (a folder of page images or a
         ``.cbz`` / ``.zip`` archive)."""
-        from neme_anima.pages import ARCHIVE_EXTENSIONS, list_pages
+        from neme_anima.pages import (
+            ARCHIVE_EXTENSIONS,
+            UNSUPPORTED_COMIC_EXTENSIONS,
+            list_pages,
+        )
 
         video_path = Path(video_path).resolve()
         if any(Path(s.path) == video_path for s in self.sources):
             raise ValueError(f"video already in project: {video_path}")
+        if video_path.suffix.lower() in UNSUPPORTED_COMIC_EXTENSIONS:
+            raise ValueError(
+                f"{video_path.suffix} isn't supported: extract it to a folder of "
+                "images (or repack it as .cbz) first"
+            )
         if video_path.is_dir() or (
             video_path.suffix.lower() in ARCHIVE_EXTENSIONS and video_path.is_file()
         ):

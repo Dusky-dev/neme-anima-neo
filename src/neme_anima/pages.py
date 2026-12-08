@@ -23,6 +23,9 @@ from PIL import Image
 
 IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"})
 ARCHIVE_EXTENSIONS = frozenset({".cbz", ".zip"})
+# Comic formats we can't read (no rar / 7z / PDF / EPUB dependency). Refused
+# with a hint instead of falling through to the video decoder.
+UNSUPPORTED_COMIC_EXTENSIONS = frozenset({".cbr", ".rar", ".cb7", ".7z", ".pdf", ".epub"})
 
 # Decoded pages kept in memory. Each kept detection reads its page a few
 # times (identify, frame select, crop), all for the same page in a row.
