@@ -13,8 +13,10 @@ from neme_anima.storage.project import DEFAULT_CHARACTER_SLUG, Project
 
 
 def _add_kept(project: Project, *, filename: str, character_slug: str) -> None:
-    """Append a kept frame metadata row. The on-disk image isn't required
-    for balancing — we only count frames via the log."""
+    """Append a kept frame metadata row and its (empty) image: balancing
+    counts frames that are still in kept/."""
+    project.kept_dir.mkdir(parents=True, exist_ok=True)
+    (project.kept_dir / f"{filename}.png").write_bytes(b"")
     MetadataLog(project.metadata_path).append(FrameRecord(
         filename=filename, kept=True,
         scene_idx=0, tracklet_id=0, frame_idx=0,
@@ -166,3 +168,20 @@ def test_rows_ordered_by_project_characters(tmp_path: Path):
     project.add_character(name="Ritsu")
     rows = compute_character_balancing(project=project)
     assert [r.character_slug for r in rows] == [DEFAULT_CHARACTER_SLUG, "mio", "ritsu"]
+
+
+def test_deleted_frames_are_not_counted(tmp_path: Path):
+    """Deleting a frame (Frames tab or file manager) removes the files but
+    writes no metadata row: the count must follow kept/, which is what
+    training stages."""
+    project = Project.create(tmp_path / "p", name="duo")
+    project.add_character(name="Mio")
+    for i in range(4):
+        _add_kept(project, filename=f"yui_{i}", character_slug=DEFAULT_CHARACTER_SLUG)
+        _add_kept(project, filename=f"mio_{i}", character_slug="mio")
+    for i in range(4):
+        (project.kept_dir / f"mio_{i}.png").unlink()
+    (project.kept_dir / "yui_0.png").unlink()
+    by_slug = {r.character_slug: r for r in compute_character_balancing(project=project)}
+    assert by_slug[DEFAULT_CHARACTER_SLUG].frame_count == 3
+    assert by_slug["mio"].frame_count == 0

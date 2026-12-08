@@ -9,8 +9,12 @@ import numpy as np
 from PIL import Image
 from rich.console import Console
 from rich.progress import (
-    BarColumn, MofNCompleteColumn, Progress, TextColumn,
-    TimeElapsedColumn, TimeRemainingColumn,
+    BarColumn,
+    MofNCompleteColumn,
+    Progress,
+    TextColumn,
+    TimeElapsedColumn,
+    TimeRemainingColumn,
 )
 
 from neme_anima.config import Thresholds
@@ -21,11 +25,12 @@ from neme_anima.extraction_cache import stamp_meta
 from neme_anima.frame_select import select_frames
 from neme_anima.identify import MultiCharacterRouter
 from neme_anima.output import OutputWriter
+from neme_anima.pages import PageSequence, open_source
 from neme_anima.pipeline_progress import NULL_PROGRESS, PipelineProgress
 from neme_anima.storage.metadata import FrameRecord
-from neme_anima.storage.project import Project, Source
-from neme_anima.tag import Tagger, join_sidecar, split_sidecar
-from neme_anima.track import Tracklet, track_scene
+from neme_anima.storage.project import Project, Source, source_stem
+from neme_anima.tag import Tagger, join_sidecar
+from neme_anima.track import TrackedDetection, Tracklet, track_scene
 from neme_anima.video import Scene, Video, detect_scenes
 
 console = Console()
@@ -178,6 +183,11 @@ def _scan_video(
     # through rewriting the parquets, a surviving stamp would make the torn
     # cache read as "current".
     (project.cache_dir_for(video_stem) / "extraction_meta.json").unlink(missing_ok=True)
+    if isinstance(vid, PageSequence):
+        return _scan_pages(
+            project=project, video_stem=video_stem, pages=vid,
+            thresholds=thresholds, writer=writer, progress=progress,
+        )
     progress.stage_start("scenes", "Scene detection", message="Analysing shots")
     # When the user has restricted this source to a set of time segments,
     # hand the frame ranges to detect_scenes so PySceneDetect only scans
@@ -259,6 +269,61 @@ def _scan_video(
     return tracklets
 
 
+def _scan_pages(
+    *, project: Project, video_stem: str, pages: PageSequence,
+    thresholds: Thresholds, writer: OutputWriter, progress: PipelineProgress,
+) -> list[Tracklet]:
+    """Person detection over a manga source (YOLO only).
+
+    A page has no shots and no motion to track, so each page is one scene
+    and each figure detected on it is a one-item tracklet. Every page is
+    scanned: ``frame_stride``, segments and the scene/track thresholds
+    don't apply. The parquet caches have the same shape as a video's, so
+    Re-process and the batch read them unchanged.
+    """
+    scenes = [Scene(index=i, start_frame=i, end_frame=i + 1) for i in range(len(pages))]
+    writer.write_scenes(scenes)
+    progress.stage_start("scenes", "Pages", message=f"{len(pages)} pages")
+    progress.stage_done("scenes", message=f"{len(pages)} page{'s' if len(pages) != 1 else ''}")
+    console.print(f"pages: {len(pages)}")
+
+    detector = Detector(
+        person_score_min=thresholds.detect.person_score_min,
+        face_score_min=thresholds.detect.face_score_min,
+    )
+    progress.stage_start(
+        "detect", "Person detection", total=len(pages),
+        message=f"0 / {len(pages)} pages",
+    )
+    tracklets: list[Tracklet] = []
+    with _make_progress() as p:
+        task = p.add_task("detect", total=len(pages))
+        for page_idx, page in pages.iter_frames():
+            fd = detector.detect_frame(
+                page_idx, page, with_faces=thresholds.detect.detect_faces,
+            )
+            for n, det in enumerate(fd.persons):
+                tracklets.append(Tracklet(
+                    scene_idx=page_idx, tracklet_id=n,
+                    items=(TrackedDetection(
+                        scene_idx=page_idx, tracklet_id=n,
+                        frame_idx=page_idx, detection=det,
+                    ),),
+                ))
+            p.advance(task)
+            progress.stage_advance("detect")
+    progress.stage_done("detect", message=f"{len(pages)} pages scanned")
+
+    progress.stage_start("track", "Figures", message="One per detection")
+    console.print(f"figures: {len(tracklets)}")
+    writer.write_tracklets(tracklets)
+    stamp_meta(project, video_stem, thresholds)
+    progress.stage_done(
+        "track", message=f"{len(tracklets)} figure{'s' if len(tracklets) != 1 else ''}",
+    )
+    return tracklets
+
+
 def _identify_and_save(
     *, project: Project, video_stem: str, vid: Video, tracklets: list[Tracklet],
     refs_by_slug: dict[str, list[Path]], thresholds: Thresholds,
@@ -320,7 +385,7 @@ def _identify_and_save(
                     frame_idx=pick.frame_idx,
                     timestamp_seconds=pick.frame_idx / vid.fps if vid.fps else 0.0,
                     bbox=pick.detection_bbox,
-                    ccip_distance=pick.ccip_distance,
+                    ccip_distance=routed.score.median_distance,
                     sharpness=pick.sharpness, visibility=pick.visibility, aspect=pick.aspect,
                     score=pick.score, video_stem=video_stem,
                     character_slug=routed.character_slug,
@@ -358,7 +423,7 @@ def _run_extract_inner(
         if not any(refs_by_slug.values()):
             raise ValueError(
                 f"no character has effective references for {video_path.name}: "
-                "every character is either empty or fully opted-out"
+                f"{_no_refs_reason(project, source_idx)}"
             )
 
         writer = OutputWriter(project=project, video_stem=video_stem)
@@ -389,13 +454,18 @@ def _run_extract_inner(
             f"character{'s' if active_chars != 1 else ''}"
         )
 
-        vid = Video(video_path)
-        console.print(f"video: {vid.num_frames} frames @ {vid.fps:.2f} fps "
-                      f"({vid.duration_seconds:.1f} s)")
+        vid = open_source(video_path)
+        if isinstance(vid, PageSequence):
+            size = f"{vid.num_frames:,} page{'s' if vid.num_frames != 1 else ''}"
+            console.print(f"manga: {size}")
+        else:
+            size = f"{vid.num_frames:,} frames @ {vid.fps:.1f} fps"
+            console.print(f"video: {vid.num_frames} frames @ {vid.fps:.2f} fps "
+                          f"({vid.duration_seconds:.1f} s)")
         progress.stage_done(
             "setup",
             message=(
-                f"{vid.num_frames:,} frames @ {vid.fps:.1f} fps · "
+                f"{size} · "
                 f"{total_refs} ref{'s' if total_refs != 1 else ''} "
                 f"× {active_chars} char{'s' if active_chars != 1 else ''}"
             ),
@@ -664,6 +734,22 @@ def _save_one_rejected_sample(
     writer.write_rejected(rec, cropped.image_rgb)
 
 
+def _no_refs_reason(project: Project, source_idx: int) -> str:
+    """Why no character can identify anything on this source."""
+    missing = sorted({
+        Path(r).name
+        for c in project.characters
+        for r in project.effective_refs_for(source_idx, character_slug=c.slug)
+        if not Path(r).is_file()
+    })
+    if missing:
+        return (
+            "reference images are missing on disk (deleted or moved outside "
+            f"the app): {', '.join(missing)}. Re-add them in the Sources tab"
+        )
+    return "every character is either empty or fully opted-out"
+
+
 def _refs_by_character(project: Project, source_idx: int) -> dict[str, list[Path]]:
     """Build the ``{character_slug: [ref Path, ...]}`` map the router needs.
 
@@ -676,7 +762,15 @@ def _refs_by_character(project: Project, source_idx: int) -> dict[str, list[Path
     out: dict[str, list[Path]] = {}
     for c in project.characters:
         eff = project.effective_refs_for(source_idx, character_slug=c.slug)
-        out[c.slug] = [Path(p) for p in eff]
+        paths = []
+        for p in map(Path, eff):
+            # A ref deleted outside the UI is still listed in project.json;
+            # skip it rather than crash the run on opening it.
+            if p.is_file():
+                paths.append(p)
+            else:
+                console.print(f"[yellow]ref missing, skipped:[/yellow] {p}")
+        out[c.slug] = paths
     return out
 
 
@@ -869,7 +963,7 @@ def _run_rerun_inner(
         thresholds = _resolve_thresholds(project)
         # Find the source matching this video_stem.
         source_idx = next(
-            (i for i, s in enumerate(project.sources) if Path(s.path).stem == video_stem),
+            (i for i, s in enumerate(project.sources) if source_stem(s.path) == video_stem),
             None,
         )
         if source_idx is None:
@@ -877,15 +971,15 @@ def _run_rerun_inner(
         refs_by_slug = _refs_by_character(project, source_idx)
         if not any(refs_by_slug.values()):
             raise ValueError(
-                "no character has effective references — every character is "
-                "either empty or fully opted-out for this source"
+                "no character has effective references for this source: "
+                f"{_no_refs_reason(project, source_idx)}"
             )
 
         writer = OutputWriter(project=project, video_stem=video_stem)
         tracklets = writer.read_tracklets()
         console.print(f"cached tracklets: {len(tracklets)}")
 
-        vid = Video(Path(project.sources[source_idx].path))
+        vid = open_source(project.sources[source_idx].path)
 
         # Same scoped-wipe semantics as Extract: preserve frames belonging
         # to non-active characters. Re-process is the iteration loop, so the

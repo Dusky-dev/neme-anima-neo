@@ -41,11 +41,18 @@ export interface Source {
   duration_seconds: number | null;
   /** Average framerate from ffprobe, cached alongside ``duration_seconds``. */
   fps: number | null;
+  /** "pages" = a manga source (folder of page images or .cbz/.zip): no
+   *  timeline, so no segments, preview or frame capture. */
+  kind: "video" | "pages";
+  /** Number of pages for a manga source; ``null`` for a video. */
+  page_count: number | null;
 }
 
 export interface RefImage {
   path: string;
   added_at: string;
+  /** The file was deleted or moved outside the app. Extract skips it. */
+  missing?: boolean;
 }
 
 export interface CharacterView {
@@ -341,7 +348,11 @@ export interface TrainingDatasetSample {
 }
 
 export interface TrainingDatasetPreview {
+  /** Images the run will train on. */
   total_images: number;
+  /** Multi-character, all-characters runs only: frames owned by no current
+   *  character. They're staged but not trained; the summary flags them. */
+  unsorted_images?: number;
   with_tags: number;
   with_descriptions: number;
   samples: TrainingDatasetSample[];

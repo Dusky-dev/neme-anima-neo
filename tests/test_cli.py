@@ -53,6 +53,37 @@ def test_project_add_video_appends_source(tmp_path: Path):
     assert len(p.sources) == 1
 
 
+def test_project_add_manga_takes_page_folder(tmp_path: Path):
+    Project.create(tmp_path / "p", name="p")
+    pages = tmp_path / "Vol.01"
+    pages.mkdir()
+    Image.fromarray(np.zeros((4, 4, 3), dtype=np.uint8)).save(pages / "001.png")
+    result = runner.invoke(app, ["project", "add-manga", str(tmp_path / "p"), str(pages)])
+    assert result.exit_code == 0, result.output
+    p = Project.load(tmp_path / "p")
+    assert p.video_stem(0) == "Vol.01"
+
+
+def test_project_add_manga_rejects_folder_without_pages(tmp_path: Path):
+    Project.create(tmp_path / "p", name="p")
+    (tmp_path / "empty").mkdir()
+    result = runner.invoke(
+        app, ["project", "add-manga", str(tmp_path / "p"), str(tmp_path / "empty")],
+    )
+    assert result.exit_code == 1
+    assert "no page images" in result.output
+
+
+def test_project_add_manga_rejects_a_video(tmp_path: Path):
+    Project.create(tmp_path / "p", name="p")
+    (tmp_path / "ep01.mkv").write_bytes(b"")
+    result = runner.invoke(
+        app, ["project", "add-manga", str(tmp_path / "p"), str(tmp_path / "ep01.mkv")],
+    )
+    assert result.exit_code == 1
+    assert "add-video" in result.output
+
+
 def test_project_add_ref_appends(tmp_path: Path):
     Project.create(tmp_path / "p", name="p")
     img = tmp_path / "r.png"

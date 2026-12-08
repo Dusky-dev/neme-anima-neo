@@ -53,6 +53,20 @@ describe("api client", () => {
     );
   });
 
+  it("addSources with manga asks the server to accept only page sources", async () => {
+    const mock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ added: [], skipped: [] }), { status: 200 })
+    );
+    globalThis.fetch = mock as any;
+    await api.addSources("megumin", ["/Vol.01"], true);
+    expect(mock).toHaveBeenCalledWith(
+      "/api/projects/megumin/sources",
+      expect.objectContaining({
+        body: JSON.stringify({ paths: ["/Vol.01"], manga: true }),
+      }),
+    );
+  });
+
   it("setExcludedRefs sends PATCH with body", async () => {
     const mock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ excluded_refs: ["/r.png"] }), { status: 200 })

@@ -10,10 +10,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from neme_anima.pages import UNSUPPORTED_COMIC_EXTENSIONS, is_page_source
 from neme_anima.server import video_ops
 from neme_anima.server.api import deps
 from neme_anima.server.paths import normalize_input_path
-from neme_anima.storage.project import Project, Segment, Source
+from neme_anima.storage.project import Project, Segment, Source, source_stem
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +23,9 @@ router = APIRouter(prefix="/api/projects", tags=["sources"])
 
 class AddSourcesBody(BaseModel):
     paths: list[str]
+    # True from the "+ Manga" button: only a folder of pages or a .cbz/.zip
+    # is accepted, so a stray video or unreadable archive isn't added.
+    manga: bool = False
 
 
 class ImportFolderBody(BaseModel):
@@ -65,18 +69,37 @@ async def add_sources(
 ) -> dict:
     added: list[str] = []
     skipped: list[str] = []
+    # Why each skipped path was skipped, keyed like ``skipped``.
+    reasons: dict[str, str] = {}
+
+    def skip(path: str, reason: str) -> None:
+        skipped.append(path)
+        reasons[path] = reason
+
     for p in body.paths:
         try:
             normalized = normalize_input_path(p)
-        except ValueError:
-            skipped.append(p)
+        except ValueError as e:
+            skip(p, str(e))
             continue
+        resolved = str(normalized.resolve())
+        if not normalized.exists():
+            skip(resolved, "not found")
+            continue
+        if body.manga:
+            if normalized.suffix.lower() in UNSUPPORTED_COMIC_EXTENSIONS:
+                skip(resolved, f"{normalized.suffix} isn't supported: extract it to a "
+                     "folder of images (or repack it as .cbz) first")
+                continue
+            if not is_page_source(normalized):
+                skip(resolved, "not a folder of page images or a .cbz / .zip archive")
+                continue
         try:
             s = project.add_source(normalized)
             added.append(s.path)
-        except ValueError:
-            skipped.append(str(normalized.resolve()))
-    return {"added": added, "skipped": skipped}
+        except ValueError as e:
+            skip(resolved, str(e))
+    return {"added": added, "skipped": skipped, "reasons": reasons}
 
 
 @router.post("/{slug}/sources/import-folder")
@@ -382,6 +405,17 @@ async def resume_batch(
     return {"job_id": job_id}
 
 
+def _first_page_thumbnail(path: Path, dest: Path, *, max_side: int = 320) -> None:
+    """Save the first page of a manga source as a JPEG thumbnail."""
+    from PIL import Image
+
+    from neme_anima.pages import PageSequence
+
+    img = Image.fromarray(PageSequence(path).get(0))
+    img.thumbnail((max_side, max_side))
+    img.save(dest, format="JPEG", quality=85)
+
+
 @router.get("/{slug}/sources/{idx}/thumbnail")
 async def get_thumbnail(
     project: Project = Depends(deps.get_project),  # noqa: B008
@@ -394,15 +428,17 @@ async def get_thumbnail(
     Subsequent requests serve the cached file directly.
     """
     video_path = Path(source.path)
-    if not video_path.is_file():
-        raise HTTPException(status_code=404, detail=f"video file missing: {video_path}")
+    pages = is_page_source(video_path)
+    if not (video_path.exists() if pages else video_path.is_file()):
+        raise HTTPException(status_code=404, detail=f"source missing: {video_path}")
 
     thumbs_dir = project.root / ".thumbs"
     thumbs_dir.mkdir(parents=True, exist_ok=True)
-    cache_path = thumbs_dir / f"{video_path.stem}.jpg"
+    cache_path = thumbs_dir / f"{source_stem(video_path)}.jpg"
     if not cache_path.exists():
+        extract = _first_page_thumbnail if pages else video_ops._extract_thumbnail
         try:
-            await asyncio.to_thread(video_ops._extract_thumbnail, video_path, cache_path)
+            await asyncio.to_thread(extract, video_path, cache_path)
         except Exception as e:
             # Surface the real error to the server log, then to the client.
             logger.exception("thumbnail extraction failed for %s", video_path)
@@ -416,7 +452,7 @@ async def get_thumbnail(
 @router.get("/{slug}/sources/{idx}/duration")
 async def get_duration(
     project: Project = Depends(deps.get_project),  # noqa: B008
-    source: Source = Depends(deps.get_source),  # noqa: B008
+    source: Source = Depends(deps.get_video_source),  # noqa: B008
 ) -> dict:
     """Return ``{duration_seconds, fps, vcodec}`` for the source's video.
 
@@ -457,7 +493,7 @@ async def capture_frame(
     request: Request,
     body: CaptureFrameBody,
     project: Project = Depends(deps.get_project),  # noqa: B008
-    source: Source = Depends(deps.get_source),  # noqa: B008
+    source: Source = Depends(deps.get_video_source),  # noqa: B008
 ) -> dict:
     """Grab the requested frame and register it as a kept frame.
 
@@ -543,7 +579,7 @@ async def capture_frame(
 @router.get("/{slug}/sources/{idx}/stream")
 async def stream_source(
     project: Project = Depends(deps.get_project),  # noqa: B008
-    source: Source = Depends(deps.get_source),  # noqa: B008
+    source: Source = Depends(deps.get_video_source),  # noqa: B008
 ) -> FileResponse:
     """Serve the original video file with HTTP Range support.
 
@@ -570,7 +606,7 @@ async def stream_source(
 async def convert_source(
     mode: str = "h264",
     project: Project = Depends(deps.get_project),  # noqa: B008
-    source: Source = Depends(deps.get_source),  # noqa: B008
+    source: Source = Depends(deps.get_video_source),  # noqa: B008
 ) -> dict:
     """Kick off (or no-op join) a playback conversion for the given mode.
 
@@ -611,7 +647,7 @@ async def convert_source(
 async def convert_status(
     mode: str = "h264",
     project: Project = Depends(deps.get_project),  # noqa: B008
-    source: Source = Depends(deps.get_source),  # noqa: B008
+    source: Source = Depends(deps.get_video_source),  # noqa: B008
 ) -> dict:
     """Report conversion progress: {state, pct, mode, error}.
 
@@ -635,7 +671,7 @@ async def convert_status(
 async def get_preview(
     mode: str = "h264",
     project: Project = Depends(deps.get_project),  # noqa: B008
-    source: Source = Depends(deps.get_source),  # noqa: B008
+    source: Source = Depends(deps.get_video_source),  # noqa: B008
 ) -> FileResponse:
     """Serve a previously-converted, web-playable MP4 for the given mode.
 
@@ -658,7 +694,7 @@ async def get_preview(
 async def delete_preview(
     mode: str | None = None,
     project: Project = Depends(deps.get_project),  # noqa: B008
-    source: Source = Depends(deps.get_source),  # noqa: B008
+    source: Source = Depends(deps.get_video_source),  # noqa: B008
 ) -> dict:
     """Delete cached converted preview file(s) for a source.
 
@@ -685,7 +721,7 @@ async def delete_preview(
 async def put_segments(
     body: PutSegmentsBody,
     project: Project = Depends(deps.get_project),  # noqa: B008
-    source: Source = Depends(deps.get_source),  # noqa: B008
+    source: Source = Depends(deps.get_video_source),  # noqa: B008
 ) -> dict:
     """Replace the source's segment list. Validates, sorts, merges, persists.
 

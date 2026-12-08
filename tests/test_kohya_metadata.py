@@ -376,3 +376,17 @@ def test_stale_backfill_kept_when_nothing_to_recompute(tmp_path):
         "version": 1, "source": km.SOURCE_KEPT, "dirs": stale,
     }))
     assert km.tag_frequency_for_run(run, project=p) == (stale, km.SOURCE_KEPT)
+
+
+def test_kept_fallback_leaves_out_unsorted_frames_of_multi_character_run(tmp_path):
+    """A multi-character run trains one directory per character: frames
+    owned by no current character aren't trained, so they aren't counted."""
+    p = Project.create(tmp_path / "p", name="p")
+    p.add_character(name="Mio")
+    _frame(p, "ep1__a", "1girl", slug=p.characters[0].slug)
+    _frame(p, "ep1__b", "1boy", slug="__unsorted__")
+    run = p.training_runs_dir / "nodata"
+    run.mkdir(parents=True)
+    dirs, source = km.tag_frequency_for_run(run, kept_dir=p.kept_dir, project=p)
+    assert source == km.SOURCE_KEPT
+    assert set(dirs) == {p.characters[0].slug}

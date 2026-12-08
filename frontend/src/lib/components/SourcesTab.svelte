@@ -24,13 +24,34 @@
     if (!slug) return;
     const current = projectsStore.active?.source_root ?? "";
     const folder = prompt(
-      "Paste an absolute folder path. All video files in it will be added (.mkv, .mp4, .webm, …).",
+      "Paste an absolute folder path. All video files (.mkv, .mp4, .webm, …) and .cbz comic archives in it will be added (add a .zip or a folder of pages with + Manga).",
       current,
     );
     if (!folder) return;
     importing = true;
     try {
       await api.importSourcesFolder(slug, folder.trim());
+      await projectsStore.load(slug);
+    } finally {
+      importing = false;
+    }
+  }
+
+  async function addManga() {
+    const slug = projectsStore.active?.slug;
+    if (!slug) return;
+    const path = prompt(
+      "Paste the absolute path of a manga volume or chapter: a folder of page images (.png, .jpg, .webp, …) or a .cbz / .zip archive.",
+      "",
+    );
+    if (!path) return;
+    importing = true;
+    try {
+      const res = await api.addSources(slug, [path.trim()], true);
+      if (res.skipped.length > 0) {
+        const skipped = res.skipped[0];
+        toasts.error(`Not added: ${skipped} — ${res.reasons?.[skipped] ?? "not a manga source"}`);
+      }
       await projectsStore.load(slug);
     } finally {
       importing = false;
@@ -127,7 +148,7 @@
             {#if projectsStore.active?.source_root}
               Last: <span class="font-mono">{sourceRootShort}</span>
             {:else}
-              .mkv · .mp4 · .webm — files stay in place
+              .mkv · .mp4 · .webm · .cbz — files stay in place
             {/if}
           </p>
         </div>
@@ -137,10 +158,17 @@
           type="button"
           onclick={reimport}
           disabled={importing}
-          title="Re-scan {projectsStore.active.source_root} for missing videos"
+          title="Re-scan {projectsStore.active.source_root} for missing sources"
           class="px-3 py-1.5 text-xs rounded bg-ink-800 hover:bg-ink-700 text-slate-300 border border-ink-700 disabled:opacity-50 flex-shrink-0"
         >Reimport</button>
       {/if}
+      <button
+        type="button"
+        onclick={addManga}
+        disabled={importing || !projectsStore.active}
+        title="Add a manga volume or chapter: a folder of page images or a .cbz / .zip archive"
+        class="px-3 py-1.5 text-xs rounded bg-ink-800 hover:bg-ink-700 text-slate-300 border border-ink-700 disabled:opacity-50 flex-shrink-0"
+      >+ Manga</button>
     </div>
 
     <!-- Images: drop or click to pick; bytes are uploaded into the project -->
@@ -174,7 +202,7 @@
 
   {#if projectsStore.active}
     <p class="text-[10px] uppercase text-slate-500 tracking-wide mb-2">
-      characters — refs and per-video opt-outs are scoped to the active one
+      characters — refs and per-source opt-outs are scoped to the active one
     </p>
     <div class="mb-4">
       <CharacterStrip
@@ -186,13 +214,19 @@
 
     {#if activeRefs.length > 0 && activeCharacter}
       <p class="text-[10px] uppercase text-slate-500 tracking-wide mb-2">
-        {activeCharacter.name}'s references — apply to every video by default
+        {activeCharacter.name}'s references — apply to every source by default
       </p>
       <div class="bg-ink-950 border border-ink-700 rounded-xl px-3 py-2.5 flex items-center gap-2 mb-4">
         <span class="text-[10px] uppercase text-slate-600 tracking-wide w-24">Refs ({activeRefs.length})</span>
         <div class="flex gap-1.5 flex-1 flex-wrap">
           {#each activeRefs as r (r.path)}
             <div class="relative group w-9 h-9">
+              {#if r.missing}
+              <div
+                title="File missing (deleted or moved outside the app), skipped by Extract: {r.path}. Remove it, or put the file back."
+                class="w-9 h-9 rounded border border-dashed border-red-500/60 bg-ink-800 text-red-400 text-[9px] leading-tight flex items-center justify-center text-center"
+              >missing</div>
+              {:else}
               <img
                 src={api.refImageUrl(projectsStore.active.slug, r.path)}
                 alt={r.path.split('/').pop() ?? ''}
@@ -200,6 +234,7 @@
                 loading="lazy"
                 class="w-9 h-9 rounded object-cover bg-ink-800 border border-ink-700"
               />
+              {/if}
               <button
                 type="button"
                 onclick={() => removeRef(r.path)}
@@ -213,9 +248,9 @@
       </div>
     {/if}
 
-    <p class="text-[10px] uppercase text-slate-500 tracking-wide mb-2">videos in this project</p>
+    <p class="text-[10px] uppercase text-slate-500 tracking-wide mb-2">videos and manga in this project</p>
     {#if projectsStore.active.sources.length === 0}
-      <p class="text-slate-500 text-sm py-8 text-center">No videos yet. Pick a folder above.</p>
+      <p class="text-slate-500 text-sm py-8 text-center">No videos or manga yet. Pick a folder above, or add a manga volume with + Manga.</p>
     {:else}
       <BatchPanel />
       <CrossDedupPanel />

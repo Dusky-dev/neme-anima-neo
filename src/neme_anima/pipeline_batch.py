@@ -297,6 +297,7 @@ def _run_batch_inner(
 ) -> BatchState:
     from neme_anima.pipeline import (
         _maybe_delete_rejected_for_stem,
+        _no_refs_reason,
         _preserve_set_from_refs_by_slug,
         _refs_by_character,
         _release_pipeline_models,
@@ -362,11 +363,12 @@ def _run_batch_inner(
         if idx is None:
             fail(stem, step, "source no longer in project")
             continue
-        if not Path(project.sources[idx].path).is_file():
-            fail(stem, step, f"video file missing: {project.sources[idx].path}")
+        if not Path(project.sources[idx].path).exists():
+            fail(stem, step, f"source missing: {project.sources[idx].path}")
             continue
         if not any(_refs_by_character(project, idx).values()):
-            fail(stem, step, "no character has effective references for this video")
+            fail(stem, step, "no character has effective references for this "
+                 f"source: {_no_refs_reason(project, idx)}")
             continue
         # Consent check: a video whose identify never started may have been
         # extracted and curated on its own since the user agreed to this
@@ -621,11 +623,11 @@ def _scan_one(
     project: Project, source_idx: int, stem: str, thresholds, progress: PipelineProgress,
 ) -> None:
     from neme_anima.output import OutputWriter
+    from neme_anima.pages import open_source
     from neme_anima.pipeline import _scan_video
-    from neme_anima.video import Video
 
     source = project.sources[source_idx]
-    vid = Video(Path(source.path))
+    vid = open_source(source.path)
     writer = OutputWriter(project=project, video_stem=stem)
     _scan_video(
         project=project, source=source, video_stem=stem, vid=vid,
@@ -643,20 +645,20 @@ def _identify_one(
     """
     from neme_anima.dedup import dedup_kept_for_video
     from neme_anima.output import OutputWriter
+    from neme_anima.pages import open_source
     from neme_anima.pipeline import (
         _identify_and_save,
         _preserve_set_from_refs_by_slug,
         _refs_by_character,
         _wipe_outputs_for_stem,
     )
-    from neme_anima.video import Video
 
     refs_by_slug = _refs_by_character(project, source_idx)
     if not any(refs_by_slug.values()):
         raise ValueError("no character has effective references for this video")
     writer = OutputWriter(project=project, video_stem=stem)
     tracklets = writer.read_tracklets()
-    vid = Video(Path(project.sources[source_idx].path))
+    vid = open_source(project.sources[source_idx].path)
     preserve = _preserve_set_from_refs_by_slug(project, refs_by_slug)
     _wipe_outputs_for_stem(project, stem, preserve_owned_by=preserve)
     kept, rejected = _identify_and_save(

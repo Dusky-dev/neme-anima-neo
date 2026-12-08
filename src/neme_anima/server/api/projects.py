@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+import zipfile
 from dataclasses import asdict
 from pathlib import Path
 
@@ -12,8 +13,9 @@ from pydantic import BaseModel
 
 from neme_anima.config import Thresholds
 from neme_anima.extraction_cache import cache_state_for_source
+from neme_anima.pages import is_page_source, list_pages
 from neme_anima.server.api import deps
-from neme_anima.storage.project import Project
+from neme_anima.storage.project import Project, source_stem
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +78,18 @@ def _project_view(project: Project) -> dict:
         # the UI doesn't use it. Replace with a persistent "extracted" flag
         # derived from on-disk kept frames so it survives restarts.
         d.pop("extraction_runs", None)
-        d["extracted"] = Path(s.path).stem in extracted_stems
+        d["extracted"] = source_stem(s.path) in extracted_stems
+        # "pages" = a manga source (folder of page images or .cbz/.zip).
+        # The UI shows a page count and hides the video-only controls.
+        if is_page_source(s.path):
+            d["kind"] = "pages"
+            try:
+                d["page_count"] = len(list_pages(s.path))
+            except (OSError, zipfile.BadZipFile):
+                d["page_count"] = 0
+        else:
+            d["kind"] = "video"
+            d["page_count"] = None
         # ``extraction_cache`` drives the smart Extract / Re-process button
         # states in the Sources tab:
         #   - "none": no cache → Extract enabled, Re-process disabled
@@ -96,14 +109,14 @@ def _project_view(project: Project) -> dict:
         # Backwards-compat top-level alias for the default character's refs.
         # The mono-character UI reads this; new character-aware clients should
         # prefer ``characters[*].refs``.
-        "refs": [asdict(r) for r in project.refs],
+        "refs": [_ref_view(r) for r in project.refs],
         # Full multi-character listing — exposed so future UI can switch to
         # rendering per-character ref strips without a separate endpoint.
         "characters": [
             {
                 "slug": c.slug, "name": c.name,
                 "trigger_token": c.trigger_token,
-                "refs": [asdict(r) for r in c.refs],
+                "refs": [_ref_view(r) for r in c.refs],
                 "ref_count": len(c.refs),
                 "core_tags": list(c.core_tags),
                 "core_tags_freq_threshold": c.core_tags_freq_threshold,
@@ -141,6 +154,12 @@ def _stems_with_kept_frames(project: Project) -> set[str]:
     except OSError:
         return set()
     return stems
+
+
+def _ref_view(r) -> dict:
+    # ``missing``: the file was deleted or moved outside the app. Extract
+    # skips it; the UI shows a placeholder and doesn't count it.
+    return {**asdict(r), "missing": not Path(r.path).is_file()}
 
 
 def _count_rejected(project: Project) -> int:

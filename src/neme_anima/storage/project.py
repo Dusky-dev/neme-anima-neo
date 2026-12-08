@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import re
+import zipfile
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
@@ -50,14 +51,25 @@ def refs_dir_contains(project_root: Path, candidate: Path) -> bool:
 
 
 def list_videos(folder: Path) -> list[Path]:
-    """Return a sorted list of video files directly under ``folder`` (non-recursive)."""
+    """Return a sorted list of video files and ``.cbz`` comic archives
+    directly under ``folder`` (non-recursive). A ``.zip`` or a folder of page
+    images is added as a source on its own, not picked up here: in a video
+    folder, a ``.zip`` is more likely a download than a comic."""
     folder = Path(folder)
     if not folder.is_dir():
         raise NotADirectoryError(folder)
     return sorted(
         p for p in folder.iterdir()
-        if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS
+        if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS | {".cbz"}
     )
+
+
+def source_stem(path: Path | str) -> str:
+    """The name a source's outputs are keyed by (``<stem>__…`` filenames,
+    ``cache/<stem>/``). A file's stem, but a folder's whole name: a page
+    folder called ``Vol.01`` must not become ``Vol``."""
+    p = Path(path)
+    return p.name if p.is_dir() else p.stem
 
 
 DEFAULT_CHARACTER_SLUG = "default"
@@ -623,9 +635,36 @@ class Project:
     # ---------------- mutations ----------------
 
     def add_source(self, video_path: Path) -> Source:
+        """Add a video, or a manga source (a folder of page images or a
+        ``.cbz`` / ``.zip`` archive)."""
+        from neme_anima.pages import (
+            ARCHIVE_EXTENSIONS,
+            UNSUPPORTED_COMIC_EXTENSIONS,
+            list_pages,
+        )
+
         video_path = Path(video_path).resolve()
         if any(Path(s.path) == video_path for s in self.sources):
             raise ValueError(f"video already in project: {video_path}")
+        if video_path.suffix.lower() in UNSUPPORTED_COMIC_EXTENSIONS:
+            raise ValueError(
+                f"{video_path.suffix} isn't supported: extract it to a folder of "
+                "images (or repack it as .cbz) first"
+            )
+        if video_path.is_dir() or (
+            video_path.suffix.lower() in ARCHIVE_EXTENSIONS and video_path.is_file()
+        ):
+            try:
+                pages = list_pages(video_path)
+            except (OSError, zipfile.BadZipFile) as e:
+                raise ValueError(f"cannot read {video_path}: {e}") from e
+            if not pages:
+                raise ValueError(f"no page images in {video_path}")
+        if any(source_stem(s.path) == source_stem(video_path) for s in self.sources):
+            raise ValueError(
+                f"another source is already named {source_stem(video_path)!r}: "
+                "outputs are keyed by name, so rename one of them"
+            )
         s = Source(
             path=str(video_path),
             added_at=datetime.now(UTC).isoformat(),
@@ -784,7 +823,7 @@ class Project:
         return [r.path for r in character.refs if r.path not in excluded]
 
     def video_stem(self, source_idx: int) -> str:
-        return Path(self.sources[source_idx].path).stem
+        return source_stem(self.sources[source_idx].path)
 
     @property
     def kept_dir(self) -> Path:

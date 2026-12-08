@@ -9,7 +9,9 @@
   import ConfirmWipeModal from "./ConfirmWipeModal.svelte";
   import PipelineRunner from "./PipelineRunner.svelte";
   import RefStrip from "./RefStrip.svelte";
+  import { usableRefCount } from "$lib/refCount";
   import SegmentEditorModal from "./SegmentEditorModal.svelte";
+  import { isPageSource, pagesLabel } from "$lib/sourceKind";
 
   type Props = {
     source: Source;
@@ -44,7 +46,7 @@
     let total = 0;
     for (const c of projectsStore.active?.characters ?? []) {
       const excluded = source.excluded_refs[c.slug] ?? [];
-      total += c.refs.length - excluded.length;
+      total += usableRefCount(c.refs, excluded);
     }
     return total;
   });
@@ -138,6 +140,8 @@
   }
 
   let basename = $derived(source.path.split("/").pop() ?? source.path);
+  // Manga sources (page folders / .cbz) have no timeline: no segment editor.
+  let isPages = $derived(isPageSource(source));
   let thumbUrl = $derived.by(() => {
     const slug = projectsStore.active?.slug;
     return slug ? api.sourceThumbnailUrl(slug, sourceIdx) : "";
@@ -182,8 +186,12 @@
         : cacheState === "current"
           ? "Already extracted with these scan settings — use Re-process to re-evaluate identification, frames, dedup, or tags"
           : cacheState === "stale"
-            ? "Scene / detection / tracking settings changed since last extract — Extract will rebuild the detection cache"
-            : "Run the full pipeline: detect every character in every scene, track them, identify, crop, and tag",
+            ? isPages
+              ? "Pages or detection settings changed since last extract — Extract will rebuild the detection cache"
+              : "Scene / detection / tracking settings changed since last extract — Extract will rebuild the detection cache"
+            : isPages
+              ? "Run the full pipeline: detect every figure on every page, identify, crop, and tag"
+              : "Run the full pipeline: detect every character in every scene, track them, identify, crop, and tag",
   );
   /** Visual emphasis: primary when there's no cache OR cache went stale,
    *  muted when we'd rather the user click Re-process. */
@@ -241,12 +249,17 @@
   <!-- Thumbnail (left). Falls back to a play glyph if extraction fails.
        Clicking opens the segment editor modal — same action as the
        "Whole video / N segments" button in the action group below. -->
-  <button
-    type="button"
-    onclick={() => (editingSegments = true)}
-    title={segmentCount === 0
-      ? "Open segment editor (currently processing the whole video)"
-      : `Open segment editor (${segmentCount} segment${segmentCount === 1 ? "" : "s"} configured)`}
+  <svelte:element
+    this={isPages ? "div" : "button"}
+    type={isPages ? undefined : "button"}
+    role={isPages ? "img" : undefined}
+    aria-label={isPages ? `${basename}, first page` : undefined}
+    onclick={isPages ? undefined : () => (editingSegments = true)}
+    title={isPages
+      ? `Manga · ${pagesLabel(source.page_count)}`
+      : segmentCount === 0
+        ? "Open segment editor (currently processing the whole video)"
+        : `Open segment editor (${segmentCount} segment${segmentCount === 1 ? "" : "s"} configured)`}
     class="relative w-24 h-14 rounded overflow-hidden bg-ink-950 border border-ink-800 flex-shrink-0 flex items-center justify-center hover:border-indigo-500 focus:border-indigo-500 focus:outline-none transition-colors group"
   >
     {#if thumbUrl && !thumbBroken}
@@ -258,7 +271,7 @@
         class="w-full h-full object-cover"
       />
     {:else}
-      <span class="text-slate-600 text-lg">▶</span>
+      <span class="text-slate-600 text-lg">{isPages ? "▤" : "▶"}</span>
     {/if}
     <!-- Segment-count badge: only shown when segments are configured, so
          videos still in "process whole" mode aren't visually noisier than
@@ -272,10 +285,12 @@
       </span>
     {/if}
     <!-- Edit hint on hover — keeps the thumbnail clean otherwise. -->
-    <span
-      class="absolute inset-0 bg-ink-950/60 opacity-0 group-hover:opacity-100 flex items-center justify-center text-[10px] text-slate-100 font-medium transition-opacity pointer-events-none"
-    >Edit segments</span>
-  </button>
+    {#if !isPages}
+      <span
+        class="absolute inset-0 bg-ink-950/60 opacity-0 group-hover:opacity-100 flex items-center justify-center text-[10px] text-slate-100 font-medium transition-opacity pointer-events-none"
+      >Edit segments</span>
+    {/if}
+  </svelte:element>
 
   <!-- Center column: title + per-character ref strips. The active pipeline
        (when a job is running or just finished) renders as its own row
@@ -297,7 +312,7 @@
       {@const fullIdx = projectsStore.active?.characters.findIndex((x) => x.slug === c.slug) ?? 0}
       {@const color = colorForIndex(fullIdx)}
       {@const excluded = source.excluded_refs[c.slug] ?? []}
-      {@const activeCount = c.refs.length - excluded.length}
+      {@const activeCount = usableRefCount(c.refs, excluded)}
       <div class="flex items-center gap-2 min-w-0 flex-wrap">
         <span class="inline-flex items-center gap-1.5 text-[11px] text-slate-400 min-w-[5.5rem]">
           <span
@@ -313,6 +328,7 @@
           sourceIdx={sourceIdx}
           characterSlug={c.slug}
           refPaths={c.refs.map((r) => r.path)}
+          missingPaths={c.refs.filter((r) => r.missing).map((r) => r.path)}
           excluded={excluded}
           activeRingRgba={color.ring}
         />
@@ -325,6 +341,16 @@
          Reads at-a-glance: "Whole video" (default) vs "2 segments · 3:15".
          Indigo-tinted when segments are active so the user can spot at a
          glance which rows are time-restricted. -->
+    {#if isPages}
+      <!-- Manga: every page is scanned, so there is nothing to restrict. -->
+      <span
+        class="px-2.5 py-1.5 text-xs rounded inline-flex items-center gap-1 border bg-ink-800 text-slate-400 border-ink-700"
+        title="Manga source — every page is scanned"
+      >
+        <span class="text-[14px] leading-none">▤</span>
+        <span class="tabular-nums">{pagesLabel(source.page_count)}</span>
+      </span>
+    {:else}
     <button
       type="button"
       onclick={() => (editingSegments = true)}
@@ -339,6 +365,7 @@
       <span class="text-[14px] leading-none">⏱</span>
       <span class="tabular-nums">{segmentsLabel}</span>
     </button>
+    {/if}
     <button
       type="button"
       onclick={run}
@@ -396,7 +423,7 @@
   />
 {/if}
 
-{#if editingSegments}
+{#if editingSegments && !isPages}
   <SegmentEditorModal
     {source}
     {sourceIdx}

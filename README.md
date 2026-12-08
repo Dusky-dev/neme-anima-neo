@@ -17,6 +17,7 @@ Neme-Anima Neo is a fork of [negaga53/neme-anima](https://github.com/negaga53/ne
 - **Batch extraction with crash recovery.** `extract --batch` / **Process all** runs each stage across every video (detect all → identify + dedup all → tag all), so only one model is on the GPU at a time. After a crash, Ctrl+C or power cut, `--resume` / **Resume batch** continues where it stopped. See [CLI](#cli) and [Sources](#sources).
 - **Duplicates across videos.** Finds the same shot kept from several episodes (OP/ED, recaps, reused animation) and keeps the best copy. Use `dedup-videos`, the Sources tab scan, or turn on automatic cross-video dedup. See [CLI](#cli).
 - **Global defaults for new projects.** Training settings, trainer paths, thresholds, workflow toggles and LLM caption settings. The style and character presets each have their own defaults. See [Settings](#settings).
+- **Manga.** Add a manga volume or chapter (a folder of page images, chapter folders included, or a `.cbz` / `.zip`) as a source next to videos. Every figure on every page is detected, matched to your characters, cropped and tagged like video frames. See [Manga](#manga).
 - **One LoRA per character.** In a project with several characters, train all of them into one LoRA or pick a single character to train on its own. See [Training](#training).
 - **Per-setting reset, Apply and an unsaved-changes prompt.** Every setting that differs from the default gets a ↺ icon. Edits are staged until you press **Apply**, and leaving with unapplied changes asks whether to save or discard them. See [Settings](#settings).
 - **kohya-ss `ss_*` metadata in LoRA files** (`ss_tag_frequency`, dataset info, hyperparameters, trigger words), with `tag-loras` to backfill LoRAs trained before this existed. See [Training](#training).
@@ -59,6 +60,35 @@ For each video:
 8. WD14 EVA02-Large v3 writes a kohya-style `.txt` next to each `.png`.
 
 Detections and tracklets are cached so threshold re-runs skip the slow stages.
+
+### Manga
+
+A manga source is a folder of page images (`.png`, `.jpg`, `.webp`, …; chapter subfolders are read in order, `Ch.2` before `Ch.10`) or a `.cbz` / `.zip` archive. Pages are read in natural order; hidden files and `__MACOSX` are skipped. A page has no shots and no motion, so steps 1 and 3 are skipped: each page is a scene and each figure YOLO finds on it is its own one-item tracklet. Every page is scanned (the frame stride, segments and the scene/tracking thresholds don't apply). Steps 4–8 run unchanged, as do Re-process, **Process all**, dedup across sources and per-character training. Kept crops are named `<volume>__s<page>_t<figure>_f<page>.png`, with pages counted from 0. Adding, removing or renaming a page makes the detection cache stale.
+
+What to expect, from a test on six painted comic pages converted to greyscale (Pepper&Carrot, CC-BY), with references cropped from the colour version:
+
+- **Detection** works on whole pages at their own size. The person detector found 15 figures on the six greyscale pages and 16 on the colour originals.
+- **Identification is less precise than on colour images.** With no hair or eye colour, CCIP tells look-alike characters apart less well. Scored against the colour refs, a look-alike second character came out at 0.13–0.18 on the greyscale pages (0.19–0.24 on the colour originals), against 0.08–0.19 for the target character. That is inside the default 0.20 limit, so all three of her crops were kept from the greyscale pages, against one from the colour ones. Giving her her own character entry moved one of the two crops that weren't her reference image over to her. To keep a dataset clean:
+  - add a character, with references, for every recurring character, not just the one you want;
+  - crop references from the manga itself, so they're greyscale like the pages;
+  - lower **Identification → body_max_distance_loose** in Settings if look-alikes still get through;
+  - check the Frames tab before training.
+- **Tags.** WD14 tags these crops `greyscale` and, where it sees them, `comic`, `thought bubble`, `english text` and `border`. Crops often include speech bubbles. Put tags you don't want in the dataset on the tag blacklist, or keep `greyscale`/`monochrome` and use them as a style token.
+- **Resolution.** Crops are resized to 1024 on their longest side, so a small figure from a low-resolution scan is upscaled and looks soft. Use the highest-resolution scans you have.
+
+A larger test on the same comic: 197 figures from six episodes, converted to greyscale (the last row uses the colour originals) and labelled by hand. References were two crops per character from three episodes, and results were measured on the other three (89 figures: 65 of the four main characters, 24 others). The figures are medians over ten random reference pairs, with the range in brackets.
+
+| Pages, references | Characters set up | Target kept | Wrong keeps |
+|---|---|---|---|
+| greyscale, cropped from the pages | the target only | 98% [83–100] | 38 [33–49] |
+| greyscale, cropped from the pages | all four | target's 27 of 29; 75% of all four | 38 [27–49], 14 of them as the target |
+| colour, from the colour pages | the target only | 88% [72–93] | 26 [15–36] |
+
+- Most wrong keeps are other recurring characters and side characters. Setting up every recurring character is the biggest win: in the second row, wrong keeps given to the target fall from 38 to 14, while the target keeps 27 of its 29.
+- The default limit (0.20) is loose for this comic even in colour, so don't skip the Frames tab check. Lowering **body_max_distance_loose** to 0.12 roughly halves wrong keeps on greyscale pages, but drops a quarter of the target's figures.
+- Which reference images you pick matters: with the target alone, wrong keeps ranged from 33 to 49 across the ten pairs. In a separate run, two crops from one page, where several characters wear similar red outfits and hats, attracted most of the wrong keeps. Prefer references that show only the character, in their usual outfit.
+
+Screentoned black-and-white manga hasn't been tested and may detect and match differently.
 
 ## Requirements
 
@@ -124,6 +154,8 @@ uv run neme-anima project create projects/megumin --name megumin
 uv run neme-anima project add-ref projects/megumin /path/to/portrait.png
 uv run neme-anima project add-video projects/megumin /path/to/ep01.mkv
 uv run neme-anima project add-video projects/megumin /path/to/ep02.mkv
+uv run neme-anima project add-manga projects/megumin /path/to/Vol.01      # folder of pages
+uv run neme-anima project add-manga projects/megumin /path/to/Vol.02.cbz  # or an archive
 uv run neme-anima project extract projects/megumin
 ```
 
@@ -196,7 +228,7 @@ Binds to `127.0.0.1:<random-port>` and opens the SPA. Tabs: Sources, Frames, Tra
 
 ### Sources
 
-Add MKV/MP4 videos and reference images.
+Add MKV/MP4 videos, manga and reference images. **Add videos from folder** adds every video and `.cbz` in the folder. **+ Manga** adds one manga volume or chapter: paste the path of a folder of pages or of a `.cbz` / `.zip`. A manga row shows its page count instead of the segment editor. See [Manga](#manga).
 
 **Process all** runs the batch mode above over every video with active refs.
 Videos that already have kept frames are listed first and left out unless you

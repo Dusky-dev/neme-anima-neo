@@ -1,8 +1,8 @@
 """Tests for MultiCharacterRouter — the multi-character routing layer.
 
-Pure-routing logic is exercised here without loading CCIP: we patch the
-``score_tracklet`` method on each underlying ``Identifier`` so the router
-sees pre-canned distances and we can assert the routing decision.
+Pure-routing logic is exercised here with pre-canned distances: we patch
+``score_samples`` on each underlying ``Identifier`` (the router embeds a
+tracklet's samples once and scores them against every character).
 """
 
 from __future__ import annotations
@@ -88,11 +88,11 @@ def test_route_picks_lowest_median_distance(
         "mio": _stub_score(0.18, Verdict.KEEP_MEDIUM),
     }
 
-    def fake_score(self, tracklet, video):
+    def fake_score(self, tracklet, idxs, feats):
         slug = next(s for s, ident in router._identifiers.items() if ident is self)
         return side_effects[slug]
 
-    with patch.object(Identifier, "score_tracklet", new=fake_score):
+    with patch.object(Identifier, "score_samples", new=fake_score):
         routed = router.route_tracklet(tracklet, video)
 
     assert routed.character_slug == "yui"
@@ -117,11 +117,11 @@ def test_route_rejects_when_all_above_loose_threshold(
         "mio": _stub_score(0.40, Verdict.REJECT),
     }
 
-    def fake_score(self, tracklet, video):
+    def fake_score(self, tracklet, idxs, feats):
         slug = next(s for s, ident in router._identifiers.items() if ident is self)
         return side_effects[slug]
 
-    with patch.object(Identifier, "score_tracklet", new=fake_score):
+    with patch.object(Identifier, "score_samples", new=fake_score):
         routed = router.route_tracklet(tracklet, video)
 
     assert routed.character_slug is None
@@ -171,8 +171,48 @@ def test_single_character_routing_identical_to_legacy(
 
     fake = _stub_score(0.05, Verdict.KEEP_HIGH)
 
-    with patch.object(Identifier, "score_tracklet", return_value=fake):
+    with patch.object(Identifier, "score_samples", return_value=fake):
         routed = router.route_tracklet(tracklet, video)
 
     assert routed.character_slug == "only"
     assert list(routed.per_character) == ["only"]
+
+
+def test_router_embeds_each_tracklet_once_for_all_characters(
+    tmp_path: Path, synthetic_clip: Path, monkeypatch,
+):
+    """N characters used to mean N decodes and N CCIP passes over the same
+    sampled crops. The samples are now embedded once and scored N times."""
+    import imgutils.metrics as metrics
+
+    rng = np.random.default_rng(1)
+    refs = {}
+    for slug in ("a", "b", "c"):
+        path = tmp_path / f"{slug}.png"
+        Image.fromarray(rng.integers(0, 256, (64, 64, 3), dtype=np.uint8)).save(path)
+        refs[slug] = [path]
+    router = MultiCharacterRouter(refs_by_slug=refs, cfg=IdentifyConfig())
+    calls = []
+    real = metrics.ccip_batch_extract_features
+    monkeypatch.setattr(
+        metrics, "ccip_batch_extract_features",
+        lambda imgs, *a, **k: calls.append(len(imgs)) or real(imgs, *a, **k),
+    )
+    router.route_tracklet(_make_tracklet(), Video(synthetic_clip))
+    assert len(calls) == 1
+
+
+def test_router_scores_match_each_identifier_alone(
+    two_ref_sets: dict[str, list[Path]], synthetic_clip: Path,
+):
+    cfg = IdentifyConfig()
+    router = MultiCharacterRouter(refs_by_slug=two_ref_sets, cfg=cfg)
+    video = Video(synthetic_clip)
+    tracklet = _make_tracklet()
+    routed = router.route_tracklet(tracklet, video)
+    for slug, ident in router._identifiers.items():
+        alone = ident.score_tracklet(tracklet, video)
+        got = routed.per_character[slug]
+        assert got.sampled_frame_idxs == alone.sampled_frame_idxs
+        assert got.per_sample_distances == pytest.approx(alone.per_sample_distances)
+        assert got.verdict == alone.verdict
