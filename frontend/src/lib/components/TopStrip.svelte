@@ -57,32 +57,15 @@
   }
 </script>
 
-<!-- Top bar: a left column (project pills + character filter chips) and a
-     right cluster (frame actions, view tabs, density, queue). The left
-     column grows and shrinks (basis 16rem) and wraps its chips inside
-     itself, so more characters add rows on the left instead of pushing the
-     right cluster down. Only when the window is too narrow for 16rem plus
-     the right cluster does the right cluster take a row of its own. Items
-     align to the top so the right cluster stays put as chip rows are added. -->
+<!-- Top bar. Row one: project pills on the left, the controls (frame
+     actions, view tabs, density, queue) at the right edge. In the Frames tab
+     of a multi-character project, the character filter chips take a full-
+     width row of their own underneath, so however many characters there
+     are, they never move the controls. On windows too narrow for the pills
+     and the controls together, the controls wrap below the pills. -->
 <header class="sticky top-0 z-30 px-4 py-3 bg-ink-950/95 backdrop-blur-sm border-b border-ink-700">
-  <div class="flex flex-wrap items-start gap-x-3 gap-y-2 bg-ink-950 border border-ink-700 rounded-xl px-4 py-2.5 shadow-md">
-    <!-- Left column: project pills + (when applicable) the character filter
-         strip, which wraps chip by chip within the column's width. -->
-    <div class="flex flex-wrap items-center gap-x-3 gap-y-2 flex-[1_1_16rem] min-w-0">
-      <ProjectPills {onopenCreate} {onopenDelete} />
-      {#if showCharacterFilter}
-        <!-- Small left padding (pl-2) separates the filter chips from the
-             project pills' "+" button. min-w-0 lets the strip shrink so it
-             wraps chip by chip instead of moving as a block. -->
-        <div class="pl-2 min-w-0 max-w-full">
-          <CharacterStrip
-            leadingChips={leadingChips}
-            activeKey={viewStore.characterFilter}
-            onselect={selectCharacterFilter}
-          />
-        </div>
-      {/if}
-    </div>
+  <div class="flex flex-wrap items-center gap-x-3 gap-y-2 bg-ink-950 border border-ink-700 rounded-xl px-4 py-2.5 shadow-md">
+    <ProjectPills {onopenCreate} {onopenDelete} />
 
     <!-- Right cluster: action bar + view tabs + density + queue pill, kept
          at the right edge. It can still wrap inside itself on narrow windows
@@ -118,6 +101,18 @@
       </button>
       <QueuePill />
     </div>
+
+    {#if showCharacterFilter}
+      <!-- Character filter chips: their own full-width row (basis-full),
+           wrapping chip by chip. -->
+      <div class="basis-full min-w-0">
+        <CharacterStrip
+          leadingChips={leadingChips}
+          activeKey={viewStore.characterFilter}
+          onselect={selectCharacterFilter}
+        />
+      </div>
+    {/if}
   </div>
   <!-- Selection actions float on the header's bottom edge, out of the
        flex rows above, so appearing never moves a control or the grid. -->
