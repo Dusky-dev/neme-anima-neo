@@ -60,15 +60,19 @@ def _frame_counts_per_character(project: Project) -> dict[str, int]:
     Last-write-wins per filename so a frame that's been moved to a
     different character via the bulk-move endpoint is counted once, under
     its new owner. Filenames whose latest record is ``kept=False`` (rejected
-    or removed) are excluded — they don't contribute to training corpus.
+    or removed) are excluded — they don't contribute to training corpus —
+    and so are frames whose image is gone from ``kept/`` (deleted).
     """
     log = MetadataLog(project.metadata_path)
     latest_owner: dict[str, tuple[bool, str]] = {}
     for rec in log.iter_records():
         latest_owner[rec.filename] = (rec.kept, rec.character_slug)
     counts: dict[str, int] = {}
-    for kept, slug in latest_owner.values():
-        if not kept:
+    kept_dir = project.kept_dir
+    for filename, (kept, slug) in latest_owner.items():
+        # Deleting a frame writes no row, so the file decides: count only
+        # frames still in kept/, the ones training will stage.
+        if not kept or not (kept_dir / f"{filename}.png").is_file():
             continue
         counts[slug] = counts.get(slug, 0) + 1
     # Ensure every project character is represented even with zero frames
