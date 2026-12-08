@@ -1,5 +1,6 @@
 <script lang="ts">
   import * as api from "$lib/api";
+  import { UNSORTED_FILTER_SENTINEL } from "$lib/api";
   import { colorForSlug } from "$lib/characterColors";
   import { framesStore } from "$lib/stores/frames.svelte";
   import { projectsStore } from "$lib/stores/projects.svelte";
@@ -39,7 +40,9 @@
     const chars = projectsStore.active?.characters ?? [];
     if (chars.length <= 1) return null;
     const match = chars.find((c) => c.slug === frame.character_slug);
-    return match?.name ?? frame.character_slug;
+    if (match) return match.name;
+    // Files added to kept/ by hand in a multi-character project.
+    return frame.character_slug === UNSORTED_FILTER_SENTINEL ? "Unsorted" : frame.character_slug;
   });
   // Per-character color so two characters' badges in the same grid don't
   // both read as "the indigo one". Looked up against the project's

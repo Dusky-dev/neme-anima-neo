@@ -35,7 +35,8 @@
           {#if (preview.unsorted_images ?? 0) > 0}
             <p class="text-[11px] text-amber-300/90 bg-amber-500/10 border border-amber-500/30 rounded px-2 py-1.5 mb-3">
               {preview.unsorted_images} unsorted image{preview.unsorted_images === 1 ? "" : "s"} won't be trained:
-              they belong to no character. Move them to one in the Frames tab (Unsorted).
+              {preview.unsorted_images === 1 ? "it belongs" : "they belong"} to no character.
+              Move {preview.unsorted_images === 1 ? "it" : "them"} to one in the Frames tab (Unsorted).
             </p>
           {/if}
           {#if preview.samples.length > 0}
