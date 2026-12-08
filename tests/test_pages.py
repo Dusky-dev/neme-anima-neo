@@ -341,3 +341,16 @@ def test_batch_extract_mixes_page_sources(
         "Vol.01__s002_t000_f000002.png",
         "Vol.02__s000_t000_f000000.png",
     ]
+
+
+def test_kept_records_carry_the_identification_distance(
+    stubbed_pipeline, page_folder: Path, tmp_path: Path,
+):
+    """Kept frames used to record ccip_distance=0.0 (frame selection doesn't
+    measure it); they now carry the tracklet's routed median distance."""
+    from neme_anima.storage.metadata import MetadataLog
+
+    project = _project_with_pages(tmp_path, page_folder)
+    stubbed_pipeline.run_extract(project=project, source_idx=0, release_models=False)
+    kept = [r for r in MetadataLog(project.metadata_path).iter_records() if r.kept]
+    assert kept and all(r.ccip_distance == pytest.approx(0.1) for r in kept)

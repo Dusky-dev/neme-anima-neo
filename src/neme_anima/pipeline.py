@@ -385,7 +385,7 @@ def _identify_and_save(
                     frame_idx=pick.frame_idx,
                     timestamp_seconds=pick.frame_idx / vid.fps if vid.fps else 0.0,
                     bbox=pick.detection_bbox,
-                    ccip_distance=pick.ccip_distance,
+                    ccip_distance=routed.score.median_distance,
                     sharpness=pick.sharpness, visibility=pick.visibility, aspect=pick.aspect,
                     score=pick.score, video_stem=video_stem,
                     character_slug=routed.character_slug,
