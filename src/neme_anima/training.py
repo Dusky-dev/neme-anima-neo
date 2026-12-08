@@ -464,7 +464,15 @@ def build_dataset_staging(
 
     The destination is wiped and recreated on every call so a re-run picks
     up the latest crop set without dragging stale links forward.
+
+    Images added to ``kept/`` outside the UI are adopted first (formats the
+    trainer can't read, such as ``.jxl`` or ``.avif``, become PNG), so a run
+    started before the Frames tab or dataset preview was opened trains on
+    the same set they show.
     """
+    from neme_anima.storage.adopt import adopt_untracked_kept
+
+    adopt_untracked_kept(project)
     kept = project.kept_dir
     dest = Path(dest)
     if dest.exists():
