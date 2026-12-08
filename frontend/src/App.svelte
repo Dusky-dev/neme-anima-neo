@@ -143,8 +143,8 @@
     ev.preventDefault();
   }
 
-  // Mirrors ActionBar's Delete button: native confirm, bulk-delete, then drop
-  // the rows locally. Kept here (not delegated to ActionBar) so the keyboard
+  // Mirrors SelectionPill's Delete button: native confirm, bulk-delete, then drop
+  // the rows locally. Kept here (not delegated to SelectionPill) so the keyboard
   // path matches the other shortcut handlers in this file.
   async function deleteSelection() {
     const slug = projectsStore.active?.slug;

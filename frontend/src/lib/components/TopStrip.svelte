@@ -7,6 +7,7 @@
   import DensitySlider from "./DensitySlider.svelte";
   import ProjectPills from "./ProjectPills.svelte";
   import QueuePill from "./QueuePill.svelte";
+  import SelectionPill from "./SelectionPill.svelte";
   import ViewTabs from "./ViewTabs.svelte";
 
   type Props = {
@@ -56,43 +57,21 @@
   }
 </script>
 
-<!-- Top bar uses flex-wrap so when the window narrows the children
-     wrap onto additional rows instead of overflowing. The min-h is
-     dropped (no longer a strict single-row constraint), and a small
-     row gap keeps stacked rows from butting against each other. -->
+<!-- Top bar. Row one: project pills on the left, the controls (frame
+     actions, view tabs, density, queue) at the right edge. In the Frames tab
+     of a multi-character project, the character filter chips take a full-
+     width row of their own underneath, so however many characters there
+     are, they never move the controls. On windows too narrow for the pills
+     and the controls together, the controls wrap below the pills. -->
 <header class="sticky top-0 z-30 px-4 py-3 bg-ink-950/95 backdrop-blur-sm border-b border-ink-700">
   <div class="flex flex-wrap items-center gap-x-3 gap-y-2 bg-ink-950 border border-ink-700 rounded-xl px-4 py-2.5 shadow-md">
-    <!-- Left cluster: brand dot + project pills + (when applicable) the
-         character filter strip. Wrapped in its own flex container so the
-         filter strip rides next to ProjectPills and breaks together when
-         the row gets tight. -->
-    <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <ProjectPills {onopenCreate} {onopenDelete} />
-      {#if showCharacterFilter}
-        <!-- Small left padding (pl-2) separates the filter chips from the
-             project pills' "+" button. The strip itself wraps internally
-             via flex-wrap so a project with many characters splits
-             cleanly. -->
-        <div class="pl-2">
-          <CharacterStrip
-            leadingChips={leadingChips}
-            activeKey={viewStore.characterFilter}
-            onselect={selectCharacterFilter}
-          />
-        </div>
-      {/if}
-    </div>
+    <ProjectPills {onopenCreate} {onopenDelete} />
 
-    <!-- Spacer pushes the right cluster (action bar + view tabs + density
-         + queue) to the far edge on wide screens. On narrow screens it
-         collapses to zero width and the right cluster wraps to the next
-         row underneath the project/filter cluster. -->
-    <div class="flex-1 min-w-0"></div>
-
-    <!-- Right cluster: action bar + view tabs + density + queue pill.
-         Allowed to wrap as a unit so they don't get truncated mid-control. -->
-    <div class="flex flex-wrap items-center gap-x-3 gap-y-2 justify-end">
-      <ActionBar {onopenRegex} />
+    <!-- Right cluster: action bar + view tabs + density + queue pill, kept
+         at the right edge. It can still wrap inside itself on narrow windows
+         rather than overflow. -->
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-2 justify-end ml-auto">
+      <ActionBar />
       <ViewTabs />
       <DensitySlider />
       <!-- Grid fit toggle, paired with the density slider. Off = thumbnails
@@ -122,5 +101,22 @@
       </button>
       <QueuePill />
     </div>
+
+    {#if showCharacterFilter}
+      <!-- Character filter chips: their own full-width row (basis-full),
+           wrapping chip by chip. -->
+      <div class="basis-full min-w-0">
+        <CharacterStrip
+          leadingChips={leadingChips}
+          activeKey={viewStore.characterFilter}
+          onselect={selectCharacterFilter}
+        />
+      </div>
+    {/if}
+  </div>
+  <!-- Selection actions float on the header's bottom edge, out of the
+       flex rows above, so appearing never moves a control or the grid. -->
+  <div class="absolute top-full left-1/2 -translate-x-1/2 -translate-y-1/2 z-40 w-max max-w-[calc(100vw-2rem)]">
+    <SelectionPill {onopenRegex} />
   </div>
 </header>

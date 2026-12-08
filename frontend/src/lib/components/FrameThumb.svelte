@@ -77,7 +77,7 @@
   let processing = $derived(framesStore.isProcessing(frame.filename));
 
   // One-shot pop animation on the description badge. Driven by a per-filename
-  // version counter in framesStore that ActionBar bumps when a single-frame
+  // version counter in framesStore that SelectionPill's Describe bumps when a single-frame
   // LLM describe call completes. We capture the counter the first time we
   // see a given filename so already-described frames don't pop on initial
   // render or when this component instance is reused for a different tile.

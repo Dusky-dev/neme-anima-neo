@@ -17,7 +17,7 @@
 
   const confirmFrameOverwrite = getFrameOverwriteConfirm();
 
-  // Matches ActionBar: the Describe button only renders when the project has
+  // Matches SelectionPill: the Describe button only renders when the project has
   // an LLM model picked, so a user can't fire a doomed call.
   let llmModelSelected = $derived(!!projectsStore.active?.llm?.model);
 
