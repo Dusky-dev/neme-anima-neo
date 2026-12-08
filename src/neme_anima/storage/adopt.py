@@ -23,7 +23,8 @@ gets, so every view agrees again.
   uploads write the image just before its record: adopting in that gap
   would append an Unsorted record after the real one, and the log is
   last-write-wins. Calling it again adopts nothing new.
-- Calls are serialised (Frames tab and dataset preview both call it, from
+- Calls are serialised (the Frames tab, the dataset preview, the start of a
+  training run and its dataset staging all call it, some from
   worker threads), so two at once can't adopt a file twice.
 """
 

@@ -173,3 +173,48 @@ def test_jxl_dropped_into_frames_is_saved_as_png(tmp_path: Path):
     )
     assert png.suffix == ".png" and (w, h) == (32, 24)
     assert np.array_equal(_rgb(png), _rgb(FIX / "page.jpg"))
+
+
+@pytest.mark.parametrize("ext", [".jxl", ".avif"])
+def test_training_stages_hand_added_frame_without_opening_frames_tab(tmp_path: Path, ext):
+    """A .jxl/.avif copied into kept/ by hand is trained on even when a run
+    starts before anything else has adopted it."""
+    from neme_anima import training
+
+    p = Project.create(tmp_path / "p", name="p")
+    p.kept_dir.mkdir(parents=True, exist_ok=True)
+    fmt = {".jxl": "JXL", ".avif": "AVIF"}[ext]
+    (p.kept_dir / f"mine{ext}").write_bytes(_encode(_pattern(), fmt))
+    (p.kept_dir / "mine.txt").write_text("1girl\n", encoding="utf-8")
+    old = time.time() - 3600
+    for f in p.kept_dir.iterdir():
+        os.utime(f, (old, old))
+    dest = tmp_path / "ds"
+    info = training.build_dataset_staging(p, dest)
+    assert info["images"] == 1
+    assert (dest / "mine.png").exists()
+    assert (dest / "mine.txt").read_text(encoding="utf-8") == "1girl\n"
+    assert not list(dest.glob(f"*{ext}"))
+
+
+def test_multi_character_staging_matches_preview_for_hand_added_jxl(tmp_path: Path):
+    """In a multi-character project a hand-added file is adopted as Unsorted:
+    staging leaves it out exactly as the dataset preview counts it."""
+    from neme_anima import training
+
+    p = Project.create(tmp_path / "p", name="p")
+    p.add_character(name="Mio")
+    p.kept_dir.mkdir(parents=True, exist_ok=True)
+    (p.kept_dir / "mine.jxl").write_bytes(_encode(_pattern(), "JXL"))
+    (p.kept_dir / "mine.txt").write_text("1girl\n", encoding="utf-8")
+    old = time.time() - 3600
+    for f in p.kept_dir.iterdir():
+        os.utime(f, (old, old))
+    dest = tmp_path / "ds"
+    training.build_dataset_staging(p, dest)
+    summary = training.dataset_preview(p)
+    assert (p.kept_dir / "mine.png").exists()
+    assert (summary["total_images"], summary["unsorted_images"]) == (0, 1)
+    # Staged under __unsorted__, but no [[directory]] block points there.
+    toml = training.render_dataset_toml(p, dataset_root=dest)
+    assert "__unsorted__" not in toml

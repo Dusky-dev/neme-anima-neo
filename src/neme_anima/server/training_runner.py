@@ -224,6 +224,11 @@ class TrainingManager:
             problems = training_lib.validate_for_run(project.training)
             if problems:
                 raise RuntimeError("; ".join(problems))
+            # Adopt images added to kept/ by hand before anything counts
+            # frames or owners (staging adopts too; it's idempotent).
+            from neme_anima.storage.adopt import adopt_untracked_kept
+
+            await asyncio.to_thread(adopt_untracked_kept, project)
             if character_slug is not None:
                 if project.character_by_slug(character_slug) is None:
                     raise RuntimeError(f"unknown character: {character_slug}")
