@@ -1,6 +1,7 @@
 <script lang="ts">
   import { framesStore } from "$lib/stores/frames.svelte";
   import { viewStore } from "$lib/stores/view.svelte";
+  import type { FrameSort } from "$lib/frameSort";
 
   let count = $derived.by(() => {
     framesStore.selectionVersion; // reactive dependency
@@ -116,5 +117,21 @@
         >✕</button>
       {/if}
     </div>
+
+    <!-- Grid order. "Least similar first" collects strays (wrong
+         characters, background figures) at the top of a character's view. -->
+    <select
+      value={viewStore.frameSort}
+      onchange={(e) => (viewStore.frameSort = (e.currentTarget as HTMLSelectElement).value as FrameSort)}
+      aria-label="Sort frames"
+      title={"Order of the frames grid.\n" +
+             "Similarity is the match distance to the character's references, measured at extraction.\n" +
+             "Hand-added frames have no score and go last."}
+      class="h-7 pl-3 pr-7 rounded-full text-xs bg-ink-900 border border-ink-700 text-slate-300 hover:bg-ink-800 focus:border-accent-500 outline-none"
+    >
+      <option value="added">Order added</option>
+      <option value="least_similar">Least similar first</option>
+      <option value="most_similar">Most similar first</option>
+    </select>
   </div>
 {/if}

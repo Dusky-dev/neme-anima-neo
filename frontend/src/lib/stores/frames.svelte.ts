@@ -1,5 +1,7 @@
 import * as api from "$lib/api";
+import { sortFrames } from "$lib/frameSort";
 import { SelectionModel } from "$lib/selection";
+import { viewStore } from "$lib/stores/view.svelte";
 import type { FrameRecord, ServerEvent } from "$lib/types";
 
 /** Per-filename UI state the grid watches. `retagged`/`described` are
@@ -69,7 +71,10 @@ class FramesStore {
     slug: string,
     opts: { source?: string; query?: string; characterSlug?: string } = {},
   ) {
-    const key = [slug, opts.source ?? "", opts.query ?? "", opts.characterSlug ?? ""].join("\u0000");
+    // The order comes from viewStore here, not from the caller, so every
+    // refresh (the grid's, a bulk move's, an upload's) keeps the same order.
+    const sort = viewStore.frameSort;
+    const key = [slug, opts.source ?? "", opts.query ?? "", opts.characterSlug ?? "", sort].join("\u0000");
     const sameView = key === this.viewKey;
     // Only the newest request may write the store: a slow fetch for a view
     // the user already left must not overwrite the current one.
@@ -84,7 +89,7 @@ class FramesStore {
     try {
       const page = await api.listFrames(slug, opts);
       if (seq !== this.#requestSeq) return;
-      this.items = page.items;
+      this.items = sortFrames(page.items, sort);
       this.totalInView = page.total;
       this.unsortedTotal = page.unsorted_total ?? 0;
       this.characterTotals = page.character_totals ?? {};

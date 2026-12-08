@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isUnscored } from "$lib/frameSort";
   import * as api from "$lib/api";
   import { UNSORTED_FILTER_SENTINEL } from "$lib/api";
   import { colorForSlug } from "$lib/characterColors";
@@ -288,7 +289,7 @@
     class="absolute top-1.5 px-1.5 py-0.5 text-[9px] bg-black/60 backdrop-blur-sm rounded text-white opacity-0 transition-opacity z-20 pointer-events-none {hovered ? 'opacity-100' : ''}"
     style="left: {hasDescription ? 28 : 6}px;"
   >
-    {frame.video_stem}
+    {frame.video_stem} · {isUnscored(frame) ? "unscored" : `dist ${frame.ccip_distance.toFixed(3)}`}
   </span>
 
   <!-- Character badge (bottom-left, "All" view only). Always visible in

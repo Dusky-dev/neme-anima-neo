@@ -30,6 +30,7 @@
 
   $effect(() => {
     const slug = projectsStore.active?.slug;
+    viewStore.frameSort; // dep: the store reads it, a change re-lists
     if (slug) {
       framesStore.refresh(slug, {
         source: viewStore.sourceFilter ?? undefined,
