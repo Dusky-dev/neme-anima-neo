@@ -47,15 +47,16 @@ def is_page_source(path: Path | str) -> bool:
 
 
 def list_pages(path: Path | str) -> list[str]:
-    """Page names in reading order: file names for a folder (not recursive),
-    member names for an archive. Hidden files, ``__MACOSX`` and non-images
-    are skipped."""
+    """Page names in reading order, as paths relative to the folder (or
+    archive members), so a volume folder of chapter folders works. Sorted
+    naturally (``Ch.2`` before ``Ch.10``). Hidden files and folders,
+    ``__MACOSX`` and non-images are skipped."""
     p = Path(path)
     if p.suffix.lower() in ARCHIVE_EXTENSIONS:
         with zipfile.ZipFile(p) as z:
             names = [i.filename for i in z.infolist() if not i.is_dir()]
     else:
-        names = [f.name for f in p.iterdir() if f.is_file()]
+        names = [f.relative_to(p).as_posix() for f in p.rglob("*") if f.is_file()]
     return sorted((n for n in names if _is_page_name(n)), key=_natural_key)
 
 
@@ -117,6 +118,8 @@ class PageSequence:
 
 def open_source(path: Path | str):
     """A :class:`PageSequence` for a page source, else a ``Video``."""
+    if not Path(path).exists():
+        raise FileNotFoundError(f"source missing: {path}")
     if is_page_source(path):
         return PageSequence(path)
     from neme_anima.video import Video

@@ -51,17 +51,16 @@ def refs_dir_contains(project_root: Path, candidate: Path) -> bool:
 
 
 def list_videos(folder: Path) -> list[Path]:
-    """Return a sorted list of video files and comic archives (``.cbz`` /
-    ``.zip``) directly under ``folder`` (non-recursive). A folder of page
-    images is added as a source on its own, not picked up here."""
-    from neme_anima.pages import ARCHIVE_EXTENSIONS
-
+    """Return a sorted list of video files and ``.cbz`` comic archives
+    directly under ``folder`` (non-recursive). A ``.zip`` or a folder of page
+    images is added as a source on its own, not picked up here: in a video
+    folder, a ``.zip`` is more likely a download than a comic."""
     folder = Path(folder)
     if not folder.is_dir():
         raise NotADirectoryError(folder)
     return sorted(
         p for p in folder.iterdir()
-        if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS | ARCHIVE_EXTENSIONS
+        if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS | {".cbz"}
     )
 
 

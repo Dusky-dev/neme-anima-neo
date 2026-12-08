@@ -64,7 +64,25 @@ def test_is_page_source(page_folder: Path, page_archive: Path, tmp_path: Path):
 
 
 def test_folder_pages_are_naturally_sorted_images_only(page_folder: Path):
-    assert list_pages(page_folder) == ["page1.jpg", "page2.png", "page10.png"]
+    assert list_pages(page_folder) == [
+        "page1.jpg", "page2.png", "page10.png", "sub/page0.png",
+    ]
+
+
+def test_volume_folder_reads_chapter_subfolders_in_order(tmp_path: Path):
+    vol = tmp_path / "Vol.03"
+    for ch in ("Ch.2", "Ch.10", "Ch.1"):
+        (vol / ch).mkdir(parents=True)
+        (vol / ch / "001.png").write_bytes(_png_bytes(4, 4, 1))
+    (vol / ".git").mkdir()
+    (vol / ".git" / "x.png").write_bytes(_png_bytes(4, 4, 1))
+    assert list_pages(vol) == ["Ch.1/001.png", "Ch.2/001.png", "Ch.10/001.png"]
+    assert PageSequence(vol).get(2).shape == (4, 4, 3)
+
+
+def test_missing_source_fails_clearly(tmp_path: Path):
+    with pytest.raises(FileNotFoundError, match="source missing"):
+        open_source(tmp_path / "Vol.09")
 
 
 def test_archive_pages_skip_junk_and_sort(page_archive: Path):
@@ -73,7 +91,7 @@ def test_archive_pages_skip_junk_and_sort(page_archive: Path):
 
 def test_page_sequence_reads_rgb_pages_of_varying_size(page_folder: Path):
     seq = PageSequence(page_folder)
-    assert len(seq) == seq.num_frames == 3
+    assert len(seq) == seq.num_frames == 4
     assert seq.fps == 1.0
     p0, p1, p2 = seq.get(0), seq.get(1), seq.get(2)
     assert p0.shape == (20, 10, 3) and p0.dtype == np.uint8
@@ -92,8 +110,8 @@ def test_page_sequence_batch_is_a_list(page_archive: Path):
 
 def test_page_sequence_iter_frames(page_folder: Path):
     seq = PageSequence(page_folder)
-    assert [i for i, _ in seq.iter_frames()] == [0, 1, 2]
-    assert [i for i, _ in seq.iter_frames(start=1)] == [1, 2]
+    assert [i for i, _ in seq.iter_frames()] == [0, 1, 2, 3]
+    assert [i for i, _ in seq.iter_frames(start=1)] == [1, 2, 3]
 
 
 def test_empty_page_source_is_an_error(tmp_path: Path):
@@ -136,8 +154,11 @@ def test_project_refuses_folder_without_pages(tmp_path: Path):
         project.add_source(empty)
 
 
-def test_import_folder_picks_up_archives(page_archive: Path, tmp_path: Path):
+def test_import_folder_picks_up_cbz_but_not_zip(page_archive: Path, tmp_path: Path):
+    # A .zip in a video folder is more likely a download than a comic: only
+    # .cbz is picked up here; a .zip is added on its own (+ Manga / add-manga).
     (tmp_path / "ep01.mkv").write_bytes(b"")
+    (tmp_path / "extras.zip").write_bytes(page_archive.read_bytes())
     project = Project.create(tmp_path / "proj", name="proj")
     added, _ = project.import_videos_from_folder(tmp_path)
     assert sorted(Path(s.path).name for s in added) == ["Vol.02.cbz", "ep01.mkv"]
@@ -164,7 +185,7 @@ from neme_anima.pipeline import _scan_video  # noqa: E402
 
 
 class _FakeDetector:
-    """Two figures on page 0, none on page 1, one on page 2."""
+    """Two figures on page 0, one on page 2, none elsewhere."""
 
     def __init__(self, **_kw):
         pass
@@ -174,7 +195,7 @@ class _FakeDetector:
         persons = tuple(
             Detection(kind=DetectionKind.PERSON, x1=a, y1=b, x2=c, y2=d,
                       label="person", score=0.9)
-            for a, b, c, d in boxes[frame_idx]
+            for a, b, c, d in boxes.get(frame_idx, [])
         )
         return FrameDetections(frame_idx=frame_idx, persons=persons, faces=())
 
@@ -207,7 +228,7 @@ def test_scan_pages_makes_one_tracklet_per_figure(scanned):
     assert [(t.scene_idx, t.tracklet_id, t.num_frames, t.start_frame) for t in tracklets] == [
         (0, 0, 1, 0), (0, 1, 1, 0), (2, 0, 1, 2),
     ]
-    assert [s.index for s in writer.read_scenes()] == [0, 1, 2]
+    assert [s.index for s in writer.read_scenes()] == [0, 1, 2, 3]
     reread = writer.read_tracklets()
     assert [(t.scene_idx, t.tracklet_id, t.items[0].detection.bbox) for t in reread] == [
         (0, 0, (0, 0, 5, 10)), (0, 1, (5, 0, 10, 10)), (2, 0, (1, 1, 8, 8)),
