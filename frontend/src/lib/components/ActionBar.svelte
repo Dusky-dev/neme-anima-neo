@@ -1,7 +1,7 @@
 <script lang="ts">
   import { framesStore } from "$lib/stores/frames.svelte";
   import { viewStore } from "$lib/stores/view.svelte";
-  import type { FrameSort } from "$lib/frameSort";
+  import { filenamesAtOrAbove, type FrameSort } from "$lib/frameSort";
 
   let count = $derived.by(() => {
     framesStore.selectionVersion; // reactive dependency
@@ -16,6 +16,15 @@
   let totalInView = $derived(framesStore.totalInView);
   let queryActive = $derived(viewStore.tagQuery.trim().length > 0);
   let allSelected = $derived(count > 0 && count === total);
+
+  // ---- select by distance (shown while a distance sort is active) ----
+  // Selects every scored frame in the view at or above the typed distance;
+  // the user then deletes or moves them with the selection pill. There is
+  // deliberately no one-click prune: Delete is permanent.
+  // A number input binds a number, or null when empty.
+  let distanceMin = $state<number | null>(null);
+  let distanceMatches = $derived(filenamesAtOrAbove(framesStore.items, distanceMin));
+  let distanceSort = $derived(viewStore.frameSort !== "added");
 
   function toggleSelectAll() {
     if (allSelected) framesStore.clear();
@@ -61,7 +70,7 @@
      a selection live in SelectionPill, outside this row, so selecting never
      changes the width of the bar. -->
 {#if onFramesTab}
-  <div class="flex items-center gap-2 h-7">
+  <div class="flex flex-wrap items-center gap-2 whitespace-nowrap">
     <button
       type="button"
       onclick={toggleSelectAll}
@@ -133,5 +142,30 @@
       <option value="least_similar">Least similar first</option>
       <option value="most_similar">Most similar first</option>
     </select>
+
+    {#if distanceSort}
+      <div
+        class="h-7 inline-flex items-center gap-1 bg-ink-900 border border-ink-700 rounded-full pl-3 pr-1 text-xs text-slate-400"
+        title={"Select every frame in this view whose match distance is at or above this value.\n" +
+               "Then use Delete or Characters in the selection bar. Unscored frames are never selected."}
+      >
+        <span>dist ≥</span>
+        <input
+          type="number"
+          step="0.005"
+          min="0"
+          placeholder="0.15"
+          bind:value={distanceMin}
+          aria-label="Minimum match distance to select"
+          class="w-16 bg-transparent border-0 outline-none text-slate-200 placeholder:text-slate-600 tabular-nums"
+        />
+        <button
+          type="button"
+          disabled={distanceMatches.length === 0}
+          onclick={() => framesStore.selectOnly(distanceMatches)}
+          class="h-5 px-2 rounded-full bg-ink-800 text-slate-200 hover:bg-ink-700 btn-disabled tabular-nums"
+        >Select {distanceMatches.length.toLocaleString()}</button>
+      </div>
+    {/if}
   </div>
 {/if}

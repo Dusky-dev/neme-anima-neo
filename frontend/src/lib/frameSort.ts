@@ -35,3 +35,16 @@ export function sortFrames<T extends Pick<FrameRecord, "ccip_distance">>(
     })
     .map((x) => x.item);
 }
+
+/** Filenames of the scored frames whose distance is at or above `min`.
+ *  Unscored frames are never included. Returns nothing for a missing,
+ *  non-numeric or non-positive cut-off, so a cleared input selects nothing. */
+export function filenamesAtOrAbove(
+  items: readonly Pick<FrameRecord, "filename" | "ccip_distance">[],
+  min: number | null | undefined,
+): string[] {
+  if (min === null || min === undefined || !Number.isFinite(min) || min <= 0) return [];
+  return items
+    .filter((f) => !isUnscored(f) && f.ccip_distance >= min)
+    .map((f) => f.filename);
+}

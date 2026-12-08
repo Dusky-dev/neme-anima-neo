@@ -226,6 +226,14 @@ class FramesStore {
     this.selectionVersion++;
   }
 
+  /** Replace the selection with the given filenames (e.g. every frame in
+   *  the view at or above a match distance). */
+  selectOnly(filenames: Iterable<string>) {
+    this.selection.clear();
+    this.selection.selectAll([...filenames]);
+    this.selectionVersion++;
+  }
+
   selectAll() {
     this.selection.selectAll(this.items.map(i => i.filename));
     this.selectionVersion++;

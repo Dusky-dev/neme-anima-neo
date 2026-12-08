@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isUnscored, sortFrames } from "./frameSort";
+import { filenamesAtOrAbove, isUnscored, sortFrames } from "./frameSort";
 
 const f = (name: string, d: number) => ({ name, ccip_distance: d });
 const items = [f("a", 0.1), f("u1", 0), f("b", 0.18), f("c", 0.05), f("d", 0.1), f("u2", 0)];
@@ -27,5 +27,22 @@ describe("isUnscored", () => {
     expect(isUnscored({ ccip_distance: 0 })).toBe(true);
     expect(isUnscored({ ccip_distance: Infinity })).toBe(true);
     expect(isUnscored({ ccip_distance: 0.12 })).toBe(false);
+  });
+});
+
+describe("filenamesAtOrAbove", () => {
+  const rows = [
+    { filename: "a", ccip_distance: 0.15 },
+    { filename: "b", ccip_distance: 0.149 },
+    { filename: "u", ccip_distance: 0 },
+    { filename: "c", ccip_distance: 0.19 },
+  ];
+  it("includes the boundary and skips unscored frames", () => {
+    expect(filenamesAtOrAbove(rows, 0.15)).toEqual(["a", "c"]);
+  });
+  it("selects nothing for a missing or invalid cut-off", () => {
+    for (const bad of [null, undefined, NaN, 0, -1]) {
+      expect(filenamesAtOrAbove(rows, bad)).toEqual([]);
+    }
   });
 });
