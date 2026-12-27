@@ -22,6 +22,7 @@ from neme_anima.storage.project import CROP_SUFFIX, Project
 from neme_anima.storage.sidecar import read_sidecar, update_sidecar
 from neme_anima.tag import split_sidecar
 from neme_anima.tag_vocabulary import tag_vocabulary_path
+from neme_anima.trigger_check import check_triggers, strip_trigger, trigger_words
 
 logger = logging.getLogger(__name__)
 
@@ -1256,3 +1257,109 @@ async def bulk_duplicate_for_character(
         duplicated.append(new_rec.filename)
     return {"duplicated": duplicated, "missing": missing,
             "total": len(body.filenames), "skipped": skipped}
+
+
+# ---------------------------------------------------------------------------
+# Trigger words left in captions
+# ---------------------------------------------------------------------------
+
+
+class TriggerDecision(BaseModel):
+    """What to do about another character's trigger in one frame. Both can
+    be set: the frame is copied, then the tag is removed from this one."""
+    filename: str
+    character_slug: str  # whose trigger it is
+    remove_tag: bool = False
+    add_to_character: bool = False
+
+
+class ApplyTriggerCheckBody(BaseModel):
+    own: list[str] = []
+    others: list[TriggerDecision] = []
+
+
+@router.get("/{slug}/frames/trigger-check")
+async def get_trigger_check(project: Project = Depends(deps.get_project)) -> dict:  # noqa: B008
+    """Find trigger words among the tags of every kept frame, whatever the
+    grid is filtered to. Changes no caption."""
+    await asyncio.to_thread(adopt_untracked_kept, project)
+    found = await asyncio.to_thread(check_triggers, project)
+    return {
+        "checked": found.checked,
+        "own": [{"filename": fn, "owner_slug": o} for fn, o in found.own.items()],
+        "others": [
+            {"filename": fn, "owner_slug": o, "character_slug": c}
+            for (fn, c), o in found.others.items()
+        ],
+    }
+
+
+@router.post("/{slug}/frames/trigger-check")
+async def apply_trigger_check(
+    body: ApplyTriggerCheckBody, project: Project = Depends(deps.get_project),  # noqa: B008
+) -> dict:
+    """Carry out the user's answers to :func:`get_trigger_check`.
+
+    The captions are checked again first, and an answer that no longer
+    matches one is skipped, so a stale dialog or a double click can't copy a
+    frame twice or edit a caption that has changed since.
+    """
+    return await asyncio.to_thread(_apply_trigger_check, project, body)
+
+
+def _apply_trigger_check(project: Project, body: ApplyTriggerCheckBody) -> dict:
+    found = check_triggers(project)
+    words = {c.slug: trigger_words(c.trigger_token) for c in project.characters}
+    strip: dict[str, set[str]] = {}
+    adds: dict[tuple[str, str], None] = {}
+    skipped = 0
+    for fn in body.own:
+        if fn in found.own:
+            strip.setdefault(fn, set()).add(found.own[fn])
+        else:
+            skipped += 1
+    for d in body.others:
+        key = (d.filename, d.character_slug)
+        if key not in found.others:
+            skipped += 1
+            continue
+        if d.remove_tag:
+            strip.setdefault(d.filename, set()).add(d.character_slug)
+        if d.add_to_character:
+            adds[key] = None
+
+    def _strip(fn: str, slugs: set[str]) -> None:
+        _, txt = _frame_paths(project, fn)
+        tags, _description = read_sidecar(txt)
+        new = tags
+        for slug in slugs:
+            new = strip_trigger(new, words[slug])
+        if new != tags:
+            update_sidecar(txt, tags=new)
+
+    for fn, slugs in strip.items():
+        _strip(fn, slugs)
+
+    copied: list[str] = []
+    moved: list[str] = []
+    latest = _latest_records(project, [fn for fn, _ in adds])
+    known = {c.slug for c in project.characters}
+    for fn, slug in adds:
+        rec = latest[fn]
+        if rec.character_slug not in known and fn not in moved:
+            # Nobody's frame: give it to the character instead of leaving an
+            # unsorted twin behind.
+            _append_moved_record(project, rec, slug)
+            moved.append(fn)
+            target = fn
+        else:
+            target = _duplicate_for_character(project, rec, slug).filename
+            copied.append(target)
+        # It is the character's own trigger there, which staging adds.
+        _strip(target, {slug})
+    return {
+        "untagged": sorted(strip),
+        "copied": copied,
+        "moved": moved,
+        "skipped": skipped,
+    }

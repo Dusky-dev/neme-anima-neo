@@ -3,7 +3,7 @@ import type {
   CoreTagsReport, FrameRecord, FramesPage, LLMConfig,
   ProjectListEntry, ProjectView, QueueItem, Segment,
   TagReview, TagReviewItem, TrainingConfig, TrainingConfigResponse,
-  TrainingStatus, TrainingRun, TrainingCheckpoint, TrainingDatasetPreview,
+  TriggerCheck, TriggerDecision, TrainingStatus, TrainingRun, TrainingCheckpoint, TrainingDatasetPreview,
   TrainingPathCheck, TrainingLogResponse, TrainingSamplesResponse, TrainingTomlPreview, WipePreview, BatchInfo, CrossDedupInfo, GlobalSettings, GlobalSettingsResponse,
 } from "./types";
 
@@ -444,6 +444,18 @@ export const bulkTagsReplace = (
   `/api/projects/${encodeURIComponent(slug)}/frames/bulk-tags-replace`,
   { method: "POST", body: JSON.stringify(body) },
 );
+
+/** Trigger words among the tags of every kept frame. Changes nothing. */
+export const checkTriggers = (slug: string) =>
+  request<TriggerCheck>(`/api/projects/${encodeURIComponent(slug)}/frames/trigger-check`);
+
+export const applyTriggerCheck = (
+  slug: string, body: { own: string[]; others: TriggerDecision[] },
+) =>
+  request<{ untagged: string[]; copied: string[]; moved: string[]; skipped: number }>(
+    `/api/projects/${encodeURIComponent(slug)}/frames/trigger-check`,
+    { method: "POST", body: JSON.stringify(body) },
+  );
 
 export const bulkRetagDanbooru = (slug: string, filenames: string[]) =>
   request<{

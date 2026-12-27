@@ -5,6 +5,9 @@
   import { evenSpread, outsideSpread } from "$lib/frameSpread";
   import { projectsStore } from "$lib/stores/projects.svelte";
 
+  type Props = { onopenTriggerCheck: () => void };
+  const { onopenTriggerCheck }: Props = $props();
+
   let count = $derived.by(() => {
     framesStore.selectionVersion; // reactive dependency
     return framesStore.selection.count();
@@ -142,6 +145,14 @@
         >✕</button>
       {/if}
     </div>
+
+    <button
+      type="button"
+      onclick={onopenTriggerCheck}
+      title={"Look for trigger words among the tags of every frame in the project.\n" +
+             "Shows what it found before changing anything."}
+      class="h-7 px-3 rounded-full text-xs bg-ink-900 border border-ink-700 text-slate-300 hover:bg-ink-800 hover:text-slate-100 inline-flex items-center"
+    >Check triggers</button>
 
     <!-- Grid order. "Least similar first" collects strays (wrong
          characters, background figures) at the top of a character's view. -->

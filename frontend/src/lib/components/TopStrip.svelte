@@ -12,11 +12,13 @@
 
   type Props = {
     onopenRegex: () => void;
+    onopenTriggerCheck: () => void;
     onopenCreate: () => void;
     onopenDelete: () => void;
   };
   const {
     onopenRegex,
+    onopenTriggerCheck,
     onopenCreate,
     onopenDelete,
   }: Props = $props();
@@ -78,7 +80,7 @@
          at the right edge. It can still wrap inside itself on narrow windows
          rather than overflow. -->
     <div class="flex flex-wrap items-center gap-x-3 gap-y-2 justify-end ml-auto">
-      <ActionBar />
+      <ActionBar {onopenTriggerCheck} />
       <ViewTabs />
       <DensitySlider />
       <!-- Grid fit toggle, paired with the density slider. Off = thumbnails
