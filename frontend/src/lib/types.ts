@@ -136,6 +136,21 @@ export interface FrameRecord {
   has_crop: boolean;
 }
 
+/** GET /frames/trigger-check. `owner_slug` is the frame's character (it can
+ *  be unknown: an unsorted frame), `character_slug` whose trigger was found. */
+export interface TriggerCheck {
+  checked: number;
+  own: { filename: string; owner_slug: string }[];
+  others: { filename: string; owner_slug: string; character_slug: string }[];
+}
+
+export interface TriggerDecision {
+  filename: string;
+  character_slug: string;
+  remove_tag: boolean;
+  add_to_character: boolean;
+}
+
 export interface FramesPage {
   /** Number of items matching the current filter (source + tag query). */
   count: number;

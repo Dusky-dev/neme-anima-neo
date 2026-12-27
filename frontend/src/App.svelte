@@ -18,6 +18,7 @@
   import TopStrip from "$lib/components/TopStrip.svelte";
   import FramesTab from "$lib/components/FramesTab.svelte";
   import RegexModal from "$lib/components/RegexModal.svelte";
+  import TriggerCheckModal from "$lib/components/TriggerCheckModal.svelte";
   import CreateProjectModal from "$lib/components/CreateProjectModal.svelte";
   import DeleteProjectModal from "$lib/components/DeleteProjectModal.svelte";
   import ConfirmFrameOverwriteModal from "$lib/components/ConfirmFrameOverwriteModal.svelte";
@@ -30,6 +31,7 @@
 
   let conn: Connection | null = null;
   let regexOpen = $state(false);
+  let triggerCheckOpen = $state(false);
   let createOpen = $state(false);
   // Modal lives at the App root, not inside ProjectPills — the top bar
   // uses backdrop-blur which creates a CSS containing block for
@@ -201,6 +203,7 @@
 <div class="min-h-screen bg-ink-950 text-slate-100">
   <TopStrip
     onopenRegex={() => (regexOpen = true)}
+    onopenTriggerCheck={() => (triggerCheckOpen = true)}
     onopenCreate={() => unsaved.leave(() => { createOpen = true; })}
     onopenDelete={() => (deleteProjectOpen = true)}
   />
@@ -236,6 +239,9 @@
 
   {#if regexOpen}
     <RegexModal onclose={() => (regexOpen = false)} />
+  {/if}
+  {#if triggerCheckOpen}
+    <TriggerCheckModal onclose={() => (triggerCheckOpen = false)} />
   {/if}
   {#if createOpen}
     <CreateProjectModal onclose={() => (createOpen = false)} />

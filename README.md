@@ -249,6 +249,7 @@ Frames that changed since the scan are skipped.
 - Edit tags inline by clicking a pill; edit the natural-language description in the same panel.
 - Search across the dataset by tag.
 - Bulk-edit tags with regex replace, with live preview.
+- **Check triggers** looks for trigger words among the tags of every frame. A frame's own trigger is removed (training adds it by itself); for another character's trigger you choose, per frame, to remove the tag, add the frame to that character, both or neither. Nothing changes until you press Apply.
 - Re-crop any image.
 - Filter by character with the chips at the top of the tab. Move a frame to a different character or also-assign it to a second character.
 
